@@ -193,9 +193,14 @@ class MainActivity : Activity() {
         }
         addButton("Refresh status") { refreshStatus() }
 
-        addSection("First-time setup", "Set up the core on another rooted ARM64 phone, without aShell.")
-        addButton("Install / update ALSAYED core") { chooseInstaller() }
-        body.addView(label("Choose the trusted 4.2.3 Final ARM64 v4 script. The app verifies its SHA256 before asking for Root. The installer may download binaries from GitHub.", 12f, muted))
+        addSection("First-time setup", "Install the ARM64 core directly from this APK — no aShell required.")
+        addButton("Install / update core from APK") {
+            confirm("Install ALSAYED core?", "Root required. Disconnect existing proxy first. Downloads may require GitHub access. Only Android 15+ ARM64 is supported.") {
+                installBundledCore()
+            }
+        }
+        addButton("Import a verified installer file") { chooseInstaller() }
+        body.addView(label("Includes the verified 4.2.3 Final ARM64 v4 installer. sing-box and curl are downloaded securely by the installer as needed.", 12f, muted))
         addSection("Connection diagnostics", "Run a manual test; results describe the engine's outbound traffic.")
         val tests = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val tcpTile = LinearLayout(this).apply {
@@ -244,6 +249,58 @@ class MainActivity : Activity() {
         }
         body.addView(label("TCP/UDP PASS does not verify DNS leaks, IPv6 leaks or kill-switch behavior.", 13f, muted))
         body.addView(label("This APK controls an existing ALSAYED installation; it does not install sing-box or store credentials.", 13f, muted))
+    }
+
+    private fun installBundledCore() {
+        if (busy) return
+        busy = true
+        output.text = "Checking bundled installer..."
+        thread {
+            val result = try {
+                val file = java.io.File(filesDir, "alsayed-core-bundled.sh")
+                val digest = MessageDigest.getInstance("SHA-256")
+                assets.open("alsayed-install-v4.2.3-arm64.sh").use { source ->
+                    file.outputStream().use { destination ->
+                        val buffer = ByteArray(16384)
+                        while (true) {
+                            val count = source.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                            destination.write(buffer, 0, count)
+                        }
+                    }
+                }
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (actual == installerSha256) {
+                    handler.post {
+                        busy = false
+                        val path = file.absolutePath
+                        runRoot(
+                            "F='" + path + "'; " +
+                            "[ ! -e '$base/active' ] && [ ! -e '$base/transition' ] || { echo 'Disconnect first'; exit 2; }; " +
+                            "sh -n \"\$F\" && sh \"\$F\"",
+                            "Install core",
+                            480,
+                            after = { refreshStatus() }
+                        )
+                    }
+                    "Verified"
+                } else {
+                    file.delete()
+                    "Bundled installer checksum mismatch. Installation blocked."
+                }
+            } catch (e: Exception) {
+                "Installer preparation failed: " + (e.message ?: "unknown error")
+            }
+            handler.post {
+                if (result != "Verified") {
+                    busy = false
+                    output.text = result
+                    AlertDialog.Builder(this).setTitle("Setup error")
+                        .setMessage(result).setPositiveButton("OK", null).show()
+                }
+            }
+        }
     }
 
     private fun chooseInstaller() {
