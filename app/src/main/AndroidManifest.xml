@@ -3,6 +3,7 @@
     <application
         android:allowBackup="false"
         android:label="ALSAYED Proxy"
+        android:icon="@drawable/ic_alsayed"
         android:theme="@style/AlsayedTheme"
         android:usesCleartextTraffic="false">
         <activity android:name=".ProfileActivity" android:exported="false" />
