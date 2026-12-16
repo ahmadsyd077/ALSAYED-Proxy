@@ -61,6 +61,7 @@ class MainActivity : Activity() {
         }
         setContentView(root)
         render()
+        handler.post { if (!busy) refreshStatus() }
     }
 
     private fun dp(v: Int): Int = (resources.displayMetrics.density * v).toInt()
