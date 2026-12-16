@@ -8,17 +8,17 @@ P=$B/profiles
 mkdir -p "$P"
 valid_id() {
  case "$1" in *[!0-9a-f]*|'') return 1;; esac
- [ "\${#1}" = 24 ]
+ [ "${#1}" = 24 ]
 }
-case "\${1:-}" in
+case "${1:-}" in
  list)
   for f in "$P"/*.profile; do
    [ -f "$f" ] || continue
-   id=\${f##*/}; id=\${id%.profile}
+   id=${f##*/}; id=${id%.profile}
    valid_id "$id" || continue
    name=$(sed -n '1p' "$f")
    raw=$(sed -n '2p' "$f")
-   host=\${raw%%:*}; tail=\${raw#*:}; port=\${tail%%:*}
+   host=${raw%%:*}; tail=${raw#*:}; port=${tail%%:*}
    case "$name:$host:$port" in *'|'*) continue;; esac
    printf '%s|%s|%s:%s\n' "$id" "$name" "$host" "$port"
   done;;
@@ -26,11 +26,11 @@ case "\${1:-}" in
   IFS= read -r name || exit 1
   IFS= read -r raw || exit 1
   case "$name" in ''|*[!a-zA-Z0-9._\ -]*) echo "Invalid name"; exit 1;; esac
-  [ "\${#name}" -le 64 ] || exit 1
+  [ "${#name}" -le 64 ] || exit 1
   case "$raw" in ''|*[!a-zA-Z0-9._@%+=:/-]*) echo "Invalid proxy characters"; exit 1;; esac
-  host=\${raw%%:*}; tail=\${raw#*:}
+  host=${raw%%:*}; tail=${raw#*:}
   [ "$raw" != "$tail" ] || exit 1
-  port=\${tail%%:*}
+  port=${tail%%:*}
   case "$port" in ''|*[!0-9]*) echo "Invalid port"; exit 1;; esac
   [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
   printf '%s\n' "$host" | awk -F. 'NF!=4{exit 1} {for(i=1;i<=4;i++) if($i !~ /^[0-9]+$/ || $i>255 || length($i)>3) exit 1}' || { echo "Invalid IPv4"; exit 1; }
@@ -42,14 +42,14 @@ case "\${1:-}" in
   mv -f "$tmp" "$P/$id.profile"
   echo "PROFILE_SAVED";;
  connect)
-  id=\${2:-}
+  id=${2:-}
   valid_id "$id" || exit 1
   f="$P/$id.profile"
   [ -f "$f" ] || { echo "Profile missing"; exit 1; }
   raw=$(sed -n '2p' "$f")
   printf '%s\n' "$raw" | sh "$B/tool.sh" switch-profile;;
  delete)
-  id=\${2:-}
+  id=${2:-}
   valid_id "$id" || exit 1
   [ -f "$P/$id.profile" ] || exit 1
   rm -f "$P/$id.profile"
