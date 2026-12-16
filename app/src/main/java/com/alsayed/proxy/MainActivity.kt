@@ -32,6 +32,12 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private var selected = 0
     private var busy = false
+    private var statusText = "Not checked yet"
+    private var tcp = "Not tested"
+    private var udp = "Not tested"
+    private var publicIp = "Not tested"
+    private var country = "Not tested"
+    private var lastReport = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -135,23 +141,87 @@ class MainActivity : Activity() {
         root.addView(output, LinearLayout.LayoutParams(-1, -2))
     }
 
-    private fun home() {
-        addSection("Connection", "Control your existing installed ALSAYED engine.")
-        addButton("Refresh status") {
-            runRoot(statusCommand(), "Connection status")
+    private fun infoCard(title: String, detail: String, emphasized: Boolean = false) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface)
+            setPadding(dp(16), dp(11), dp(16), dp(11))
         }
-        addButton("Connect") {
-            confirm("Start transparent proxy?", "The existing core will apply network rules.") {
-                runRoot("sh '$base/tool.sh' start", "Connect")
+        card.addView(label(title, 13f, muted))
+        card.addView(label(detail, if (emphasized) 19f else 15f, ink, emphasized))
+        body.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(9)
+        })
+    }
+
+    private fun home() {
+        addSection("Connection", "Existing ALSAYED engine • Root")
+        infoCard("Engine", statusText, true)
+        if (statusText.startsWith("Connected")) {
+            addButton("Disconnect") {
+                confirm("Disconnect proxy?", "The installed core will remove its active network rules.") {
+                    runRoot("sh '$base/tool.sh' stop", "Disconnect", after = { refreshStatus() })
+                }
+            }
+        } else if (statusText == "Disconnected") {
+            addButton("Connect") {
+                confirm("Connect proxy?", "The installed core will apply its transparent proxy rules.") {
+                    runRoot("sh '$base/tool.sh' start", "Connect", after = { refreshStatus() })
+                }
+            }
+        } else {
+            body.addView(label("Refresh status before changing the connection.", 13f, muted))
+        }
+        addButton("Refresh status") { refreshStatus() }
+        addSection("Connection diagnostics", "Run a manual test; results describe the engine's outbound traffic.")
+        infoCard("TCP", tcp)
+        infoCard("UDP / STUN", udp)
+        infoCard("Public exit IP", publicIp, true)
+        infoCard("Exit country", country)
+        infoCard("DNS / IPv6 leaks", "Not independently verified")
+        addButton("Run diagnostics") {
+            runRoot("sh '$base/tool.sh' check", "Diagnostics", 120, showDialog = false) { result ->
+                lastReport = result
+                tcp = when {
+                    result.contains("TCP: PASS") -> "PASS"
+                    result.contains("TCP: FAIL") -> "FAIL"
+                    else -> "Unknown"
+                }
+                udp = when {
+                    result.contains("UDP: PASS") -> "PASS"
+                    result.contains("UDP: FAIL") -> "FAIL"
+                    else -> "Unknown"
+                }
+                publicIp = Regex("(?m)^ip=([^\\r\\n]+)").find(result)?.groupValues?.get(1) ?: "Unknown"
+                country = Regex("(?m)^loc=([^\\r\\n]+)").find(result)?.groupValues?.get(1) ?: "Unknown"
+                if (selected == 0) render()
             }
         }
-        addButton("Disconnect") {
-            runRoot("sh '$base/tool.sh' stop", "Disconnect")
+        if (lastReport.isNotEmpty()) {
+            addButton("View detailed report") {
+                AlertDialog.Builder(this).setTitle("Diagnostics")
+                    .setMessage(lastReport.take(12000))
+                    .setPositiveButton("Close", null).show()
+            }
         }
-        addButton("Run connection diagnostics") {
-            runRoot("sh '$base/tool.sh' check", "Diagnostics", 120)
+        body.addView(label("TCP/UDP PASS does not verify DNS leaks, IPv6 leaks or kill-switch behavior.", 13f, muted))
+        body.addView(label("This APK controls an existing ALSAYED installation; it does not install sing-box or store credentials.", 13f, muted))
+    }
+
+    private fun refreshStatus() {
+        runRoot(statusCommand(), "Connection status", showDialog = false) { result ->
+            statusText = when {
+                result.contains("CORE_NOT_INSTALLED") -> "Core not installed"
+                result.startsWith("Exit: 0") && result.contains("Active marker: present") &&
+                    result.contains("Engine: process present") && result.contains("Transition: none") ->
+                    "Connected (process + marker)"
+                result.startsWith("Exit: 0") && result.contains("Active marker: absent") &&
+                    result.contains("Transition: none") -> "Disconnected"
+                result.contains("Transition: pending") -> "Transition in progress"
+                else -> "Status uncertain"
+            }
+            if (selected == 0) render()
         }
-        body.addView(label("The first APK controls an existing installation. It does not install sing-box or configure SOCKS5 credentials.", 13f, muted))
     }
 
     private fun apps() {
@@ -239,7 +309,13 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun runRoot(command: String, title: String, timeoutSeconds: Long = 75) {
+    private fun runRoot(
+        command: String,
+        title: String,
+        timeoutSeconds: Long = 75,
+        showDialog: Boolean = true,
+        after: ((String) -> Unit)? = null
+    ) {
         busy = true
         output.text = title + "\nRunning..."
         thread {
@@ -248,12 +324,11 @@ class MainActivity : Activity() {
                     .redirectErrorStream(true).start()
                 proc.outputStream.close()
                 val buffer = StringBuilder()
-                val reader = proc.inputStream.bufferedReader()
                 val streamThread = thread {
-                    reader.useLines { lines ->
+                    proc.inputStream.bufferedReader().useLines { lines ->
                         for (line in lines) {
-                            if (buffer.length < 14000) {
-                                synchronized(buffer) {
+                            synchronized(buffer) {
+                                if (buffer.length < 14000) {
                                     buffer.append(line.take(400)).append('\n')
                                 }
                             }
@@ -272,11 +347,14 @@ class MainActivity : Activity() {
             handler.post {
                 busy = false
                 output.text = title + "\n" + result
-                AlertDialog.Builder(this)
-                    .setTitle(title)
-                    .setMessage(result.take(12000))
-                    .setPositiveButton("OK", null)
-                    .show()
+                if (showDialog) {
+                    AlertDialog.Builder(this)
+                        .setTitle(title)
+                        .setMessage(result.take(12000))
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+                after?.invoke(result)
             }
         }
     }
