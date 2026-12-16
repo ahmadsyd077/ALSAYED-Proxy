@@ -150,7 +150,8 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(surface)
-            setPadding(dp(16), dp(11), dp(16), dp(11))
+            elevation = dp(2).toFloat()
+            setPadding(dp(17), dp(14), dp(17), dp(14))
         }
         card.addView(label(title, 13f, muted))
         card.addView(label(detail, if (emphasized) 19f else 15f, ink, emphasized))
@@ -160,8 +161,21 @@ class MainActivity : Activity() {
     }
 
     private fun home() {
-        addSection("Connection", "Existing ALSAYED engine • Root")
-        infoCard("Engine", statusText, true)
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val bg = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(22, 79, 117), Color.rgb(22, 39, 67)))
+            bg.cornerRadius = dp(23).toFloat()
+            background = bg
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            elevation = dp(4).toFloat()
+        }
+        hero.addView(label("NETWORK STATUS", 12f, Color.rgb(163, 220, 251), true))
+        hero.addView(label(statusText, 23f, ink, true))
+        hero.addView(label("TRANSPARENT PROXY   •   ROOT ENGINE", 11f, muted))
+        body.addView(hero, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(12)
+        })
         if (statusText.startsWith("Connected")) {
             addButton("Disconnect") {
                 confirm("Disconnect proxy?", "The installed core will remove its active network rules.") {
@@ -183,10 +197,25 @@ class MainActivity : Activity() {
         addButton("Install / update ALSAYED core") { chooseInstaller() }
         body.addView(label("Choose the trusted 4.2.3 Final ARM64 v4 script. The app verifies its SHA256 before asking for Root. The installer may download binaries from GitHub.", 12f, muted))
         addSection("Connection diagnostics", "Run a manual test; results describe the engine's outbound traffic.")
-        infoCard("TCP", tcp)
-        infoCard("UDP / STUN", udp)
-        infoCard("Public exit IP", publicIp, true)
-        infoCard("Exit country", country)
+        val tests = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val tcpTile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            addView(label("TCP", 12f, muted))
+            addView(label(tcp, 18f, if (tcp == "PASS") Color.rgb(71, 217, 155) else ink, true))
+        }
+        val udpTile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            addView(label("UDP / STUN", 12f, muted))
+            addView(label(udp, 18f, if (udp == "PASS") Color.rgb(71, 217, 155) else ink, true))
+        }
+        tests.addView(tcpTile, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        tests.addView(udpTile, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+        body.addView(tests, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        infoCard("PUBLIC EXIT IP  •  " + country, publicIp, true)
         infoCard("DNS / IPv6 leaks", "Not independently verified")
         addButton("Run diagnostics") {
             runRoot("sh '$base/tool.sh' check", "Diagnostics", 120, showDialog = false) { result ->
