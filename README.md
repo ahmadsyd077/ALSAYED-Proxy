@@ -1,24 +1,28 @@
-# ALSAYED Proxy for Android
+# ALSAYED Proxy Manager — Android ARM64
 
-Native Android UI prototype for the existing **ALSAYED Proxy Manager 4.2.3** root installation.
+Native Android controller for the ALSAYED root TPROXY / sing-box core.
 
-## Current capabilities
-- Native status view (no WebView).
-- Start/stop the installed sing-box/TPROXY core with Root.
-- Read-only display of app routing, saved profile names, hotspot setting, recent logs.
-- Change hotspot mode only while disconnected, via existing audited shell entry point.
-- Android 15/16, with ARM64 root installation as the supported core.
+## Current development build
+- Refined dark dashboard with status, TCP/UDP checks and exit IP.
+- Connect/disconnect and diagnostics through the installed core.
+- First-time **Install / update core from APK** includes the original ALSAYED 4.2.3 Final ARM64 v4 installer as an app asset; SHA256 verification is required, including in CI.
+- Backup option: import the verified installer from Android's file picker.
+- Read-only app-routing/profile information, hotspot mode and logs.
+- No VPNService.
 
-## Important limitations
-**This first APK is a controller, not a replacement for the existing installer.** Install the ALSAYED shell core on the device first. It does not embed sing-box, curl or BusyBox and does not install the core automatically. Native profile editing, per-app selection and root-managed service lifecycle are later milestones.
+## Requirements
+Android 15 or newer; ARM64-v8a; KernelSU, Magisk or APatch Root with TPROXY/netfilter support. Initial install still needs internet and GitHub download access for curl and sing-box, and potentially an existing compatible BusyBox. You must provide your own SOCKS5 profile.
 
-No VPNService and no hosted web UI are used by this native controller. The existing core may still operate its local web server independently.
+## First-time setup without aShell
+1. Install APK on a rooted compatible device.
+2. Open it, press **Install / update core from APK**, and approve Root.
+3. Wait until the installer completes. Do not update while the proxy is connected.
+4. Add your SOCKS5 profile using the existing local panel.
+5. Refresh status and test connect.
 
-## Build from phone
-Go to **Actions → Build ALSAYED APK → latest run → Artifacts → ALSAYED-Proxy-debug-APK**.
-GitHub Actions builds a debug-signed APK automatically on push, or with Run workflow.
+**Limits:** The installer script is bundled, but all binary tools are not bundled. Native profile editing and per-app selection remain unfinished. Clean-install validation is incomplete. DNS leak, IPv6 leak and kill-switch end-to-end safety cannot be inferred from a simple PASS diagnostic.
 
-## Security
-The app only issues a small allowlisted set of fixed root shell commands. It does not request or store your SOCKS5 credentials, does not print profile secrets and does not change Android global proxy settings. A Root manager may ask you to allow access.
+## Build APK
+GitHub → Actions → Build ALSAYED APK → latest successful run → Artifacts.
 
-Use only with a core you installed and trust. Root/network configuration errors can disrupt connectivity; do not assume traffic is routed without independent verification.
+The CI workflow rejects a bundled installer whose SHA256 differs from the reviewed v4 script.
