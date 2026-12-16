@@ -22,12 +22,12 @@ import kotlin.concurrent.thread
 class ProfileActivity : Activity() {
     private val base = "/data/adb/alsayed-proxy"
     private val handler = Handler(Looper.getMainLooper())
-    private val bg = Color.rgb(9, 17, 30)
-    private val panel = Color.rgb(19, 33, 53)
-    private val fg = Color.rgb(235, 243, 253)
-    private val faded = Color.rgb(163, 177, 197)
-    private val blue = Color.rgb(67, 184, 249)
-    private val green = Color.rgb(71, 217, 155)
+    private val bg = Design.background
+    private val panel = Design.panel
+    private val fg = Design.text
+    private val faded = Design.secondary
+    private val blue = Design.blue
+    private val green = Design.mint
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private var working = false
@@ -45,8 +45,8 @@ class ProfileActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(21), dp(20), dp(21), dp(12))
         }
-        header.addView(text("SOCKS5 PROFILES", 23f, blue, true))
-        header.addView(text("Private • root-managed • IPv4", 12f, faded))
+        header.addView(Design.title(this, "Proxy profiles", "Manage your SOCKS5 servers securely"))
+        
         root.addView(header)
         val scroll = ScrollView(this)
         content = LinearLayout(this).apply {
@@ -55,8 +55,8 @@ class ProfileActivity : Activity() {
         }
         scroll.addView(content)
         root.addView(scroll)
-        addButton("＋ Add SOCKS5 profile") { editProfile() }
-        addButton("↻ Refresh profiles") { loadProfiles() }
+        addButton("Add new profile") { editProfile() }
+        addButton("Refresh saved profiles") { loadProfiles() }
         loadProfiles()
     }
 
@@ -76,19 +76,17 @@ class ProfileActivity : Activity() {
             setPadding(dp(3), dp(5), dp(3), dp(5))
         }
 
-    private fun button(title: String, click: () -> Unit): Button =
-        Button(this).apply {
-            text = title
-            textSize = 13f
-            isAllCaps = false
-            setTextColor(fg)
-            background = shape(panel)
-            setOnClickListener { if (!working) click() }
-        }
+    private fun button(title: String, click: () -> Unit): LinearLayout =
+        Design.action(this, title, when {
+            title.contains("add", true) -> "add"
+            title.contains("refresh", true) -> "refresh"
+            title.contains("delete", true) -> "log"
+            else -> "profiles"
+        }) { if (!working) click() }
 
     private fun addButton(title: String, click: () -> Unit) {
-        content.addView(button(title, click), LinearLayout.LayoutParams(-1, dp(51)).apply {
-            topMargin = dp(8)
+        content.addView(button(title, click), LinearLayout.LayoutParams(-1, dp(56)).apply {
+            topMargin = dp(10)
         })
     }
 
@@ -170,8 +168,8 @@ class ProfileActivity : Activity() {
         entries.forEach { entry ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = shape(panel)
-                setPadding(dp(15), dp(13), dp(15), dp(13))
+                background = Design.shape(this@ProfileActivity, panel, 22, Color.rgb(38, 61, 83))
+                setPadding(dp(17), dp(16), dp(17), dp(16))
             }
             card.addView(text(entry.name, 18f, fg, true))
             card.addView(text(entry.endpoint, 12f, faded))
@@ -187,7 +185,7 @@ class ProfileActivity : Activity() {
                         }
                     }.show()
             }
-            connect.setTextColor(green)
+
             val delete = button("Delete") {
                 AlertDialog.Builder(this).setTitle("Delete " + entry.name + "?")
                     .setMessage("The saved profile will be removed. A running connection is not automatically stopped.")
