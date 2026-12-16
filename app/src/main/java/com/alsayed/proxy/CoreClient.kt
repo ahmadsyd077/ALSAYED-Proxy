@@ -61,6 +61,19 @@ class CoreClient(private val context: Context) {
         execute(command, callback = done)
     }
 
+    fun hotspotMode(done: (CoreReply) -> Unit) {
+        execute("cat '$base/hotspot-mode' 2>/dev/null || echo direct", callback = done)
+    }
+
+    fun setHotspot(mode: String, done: (CoreReply) -> Unit) {
+        if (mode != "direct" && mode != "proxy") {
+            done(CoreReply(false, "Invalid hotspot mode"))
+            return
+        }
+        execute("printf '" + mode + "\\n' | sh '$base/tool.sh' hotspot-save",
+            seconds = 120, callback = done)
+    }
+
     fun action(verb: String, done: (CoreReply) -> Unit) {
         require(verb in listOf("start", "stop", "check"))
         execute("sh '$base/tool.sh' " + verb, seconds = if (verb == "check") 120 else 90, callback = done)
