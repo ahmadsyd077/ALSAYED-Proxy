@@ -136,8 +136,9 @@ class StudioActivity : ComponentActivity() {
     private fun refresh() {
         core.status { r ->
             installed = !r.output.contains("CORE_MISSING")
-            connected = r.ok && r.output.contains("ACTIVE") &&
-                r.output.contains("ENGINE_RUNNING") && !r.output.contains("TRANSITION")
+            connected = r.ok && r.output.lineSequence().any { it.trim() == "ACTIVE" } &&
+                r.output.lineSequence().any { it.trim() == "ENGINE_RUNNING" } &&
+                !r.output.lineSequence().any { it.trim() == "TRANSITION" }
             status = when {
                 !installed -> "Initial setup required"
                 r.output.contains("TRANSITION") -> "Updating connection"
