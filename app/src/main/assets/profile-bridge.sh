@@ -34,13 +34,49 @@ case "${1:-}" in
   case "$port" in ''|*[!0-9]*) echo "Invalid port"; exit 1;; esac
   [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
   printf '%s\n' "$host" | awk -F. 'NF!=4{exit 1} {for(i=1;i<=4;i++) if($i !~ /^[0-9]+$/ || $i>255 || length($i)>3) exit 1}' || { echo "Invalid IPv4"; exit 1; }
-  id=$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')
-  valid_id "$id" || exit 1
+  id=${2:-}
+  if [ -n "$id" ]; then
+    valid_id "$id" && [ -f "$P/$id.profile" ] || exit 1
+  else
+    id=$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')
+    valid_id "$id" || exit 1
+  fi
   tmp="$P/$id.tmp"
   printf '%s\n%s\n' "$name" "$raw" > "$tmp"
   chmod 600 "$tmp"
   mv -f "$tmp" "$P/$id.profile"
   echo "PROFILE_SAVED";;
+ duplicate)
+  id=${2:-}
+  valid_id "$id" || exit 1
+  [ -f "$P/$id.profile" ] || exit 1
+  new=$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')
+  valid_id "$new" || exit 1
+  cp "$P/$id.profile" "$P/$new.profile"
+  chmod 600 "$P/$new.profile"
+  echo "PROFILE_DUPLICATED";;
+ test)
+  id=${2:-}
+  valid_id "$id" || exit 1
+  f="$P/$id.profile"
+  [ -f "$f" ] || exit 1
+  raw=$(sed -n '2p' "$f")
+  host=${raw%%:*}
+  tail=${raw#*:}
+  port=${tail%%:*}
+  user=''
+  pass=''
+  if [ "$tail" != "$port" ]; then
+    auth=${tail#*:}
+    user=${auth%%:*}
+    pass=${auth#*:}
+  fi
+  [ -x "$B/bin/curl.real" ] || { echo "Curl unavailable"; exit 1; }
+  elapsed=$({
+    printf 'proxy = "socks5h://%s:%s"\n' "$host" "$port"
+    if [ -n "$user" ]; then printf 'proxy-user = "%s:%s"\n' "$user" "$pass"; fi
+  } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 3 --max-time 5 -fsS -o /dev/null -w '%{time_connect}' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo "TEST_FAILED"; exit 1; }
+  printf '%s\n' "$elapsed" | awk '/^[0-9]+[.][0-9]+$/ {printf "LATENCY_MS=%.0f\n", $1*1000; ok=1} END{if(!ok)exit 1}';;
  connect)
   id=${2:-}
   valid_id "$id" || exit 1
