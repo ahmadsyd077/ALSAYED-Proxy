@@ -195,50 +195,43 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             val circle = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (connected) Color.rgb(19, 92, 83) else Color.rgb(20, 67, 100))
-                setStroke(dp(3), if (connected) Color.rgb(65, 218, 167) else accent)
+                setColor(if (connected) Color.rgb(17, 83, 75) else Color.rgb(21, 60, 89))
+                setStroke(dp(3), if (connected) Design.mint else Design.blue)
             }
             background = circle
-            elevation = dp(7).toFloat()
-            alpha = if (enabled) 1f else 0.55f
+            elevation = dp(5).toFloat()
+            alpha = if (enabled) 1f else 0.48f
+            isClickable = enabled
+            isFocusable = true
+            contentDescription = if (connected) "Disconnect proxy" else "Connect proxy"
             setOnClickListener { if (enabled && !busy) onClick() }
         }
-        val powerColor = if (connected) Color.rgb(93, 236, 182) else accent
-        val powerIcon = object : View(this) {
-            private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = powerColor
-                style = Paint.Style.STROKE
-                strokeWidth = dp(5).toFloat()
-                strokeCap = Paint.Cap.ROUND
-            }
-            override fun onDraw(canvas: Canvas) {
-                super.onDraw(canvas)
-                val cx = width / 2f
-                val cy = height / 2f
-                val radius = minOf(width, height) * 0.30f
-                canvas.drawArc(
-                    RectF(cx - radius, cy - radius, cx + radius, cy + radius),
-                    -48f, 276f, false, brush
-                )
-                canvas.drawLine(cx, cy - radius * 1.30f, cx, cy - radius * 0.15f, brush)
-            }
-        }
-        outer.addView(powerIcon, LinearLayout.LayoutParams(dp(88), dp(88)))
-        outer.addView(label(if (connected) "DISCONNECT" else "CONNECT", 12f, ink, true).apply {
+        outer.addView(Glyph(this, "power", if (connected) Design.mint else Design.blue),
+            LinearLayout.LayoutParams(dp(68), dp(68)))
+        outer.addView(Design.label(this, if (connected) "DISCONNECT" else "CONNECT", 11f, ink, true).apply {
             gravity = Gravity.CENTER
-        })
+            letterSpacing = 0.12f
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         return outer
     }
 
-    private fun metricTile(title: String, value: String, good: Boolean): View {
-        return LinearLayout(this).apply {
+    private fun metricTile(title: String, value: String, good: Boolean): View =
+        LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(15), dp(15), dp(15), dp(15))
-            background = rounded(surface)
-            addView(label(title, 12f, muted))
-            addView(label(value, 21f, if (good) Color.rgb(78, 225, 165) else ink, true))
+            setPadding(dp(18), dp(17), dp(12), dp(17))
+            background = Design.shape(this@MainActivity, surface, 20, Color.rgb(37, 58, 78))
+            val head = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(Glyph(this@MainActivity, if (title.contains("TCP")) "pulse" else "wifi",
+                accent), LinearLayout.LayoutParams(dp(19), dp(19)).apply { rightMargin = dp(8) })
+            head.addView(Design.label(this@MainActivity, title, 11f, muted))
+            addView(head)
+            addView(Design.label(this@MainActivity, value, 21f,
+                if (good) Design.mint else ink, true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
-    }
 
     private fun infoCard(title: String, detail: String, emphasized: Boolean = false) {
         val card = LinearLayout(this).apply {
@@ -319,8 +312,8 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
         body.addView(metrics)
         body.addView(label("Engine tests only • DNS and IPv6 leak safety not verified.", 11f, muted))
-        addButton("↻   Refresh status") { refreshStatus() }
-        addButton("◉   Run connection diagnostics") {
+        addButton("Refresh status") { refreshStatus() }
+        addButton("Run connection diagnostics") {
             runRoot("sh '$base/tool.sh' check", "Diagnostics", 120, showDialog = false) { result ->
                 lastReport = result
                 val ok = result.startsWith("Exit: 0")
@@ -343,10 +336,10 @@ class MainActivity : Activity() {
         }
 
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val profilesButton = action("◫   Profiles") {
+        val profilesButton = action("Profiles") {
             startActivity(Intent(this, ProfileActivity::class.java))
         }
-        val appsButton = action("▦   App Routing") {
+        val appsButton = action("App Routing") {
             startActivity(Intent(this, RoutingActivity::class.java))
         }
         quick.addView(profilesButton, LinearLayout.LayoutParams(0, dp(56), 1f).apply {
