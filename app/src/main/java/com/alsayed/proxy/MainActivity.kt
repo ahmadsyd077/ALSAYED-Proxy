@@ -199,6 +199,7 @@ class MainActivity : Activity() {
                 installBundledCore()
             }
         }
+        addButton("Add SOCKS5 / Manage profiles") { startActivity(Intent(this, ProfileActivity::class.java)) }
         addButton("Import a verified installer file") { chooseInstaller() }
         body.addView(label("Includes the verified 4.2.3 Final ARM64 v4 installer. sing-box and curl are downloaded securely by the installer as needed.", 12f, muted))
         addSection("Connection diagnostics", "Run a manual test; results describe the engine's outbound traffic.")
@@ -248,7 +249,7 @@ class MainActivity : Activity() {
             }
         }
         body.addView(label("TCP/UDP PASS does not verify DNS leaks, IPv6 leaks or kill-switch behavior.", 13f, muted))
-        body.addView(label("This APK controls an existing ALSAYED installation; it does not install sing-box or store credentials.", 13f, muted))
+        body.addView(label("The APK can install the core, then manage SOCKS5 profiles using Root. Verify independent DNS and IPv6 leak tests.", 13f, muted))
     }
 
     private fun installBundledCore() {
@@ -406,16 +407,11 @@ class MainActivity : Activity() {
     }
 
     private fun profiles() {
-        addSection("Saved Profiles", "Display names only; credentials are never printed.")
-        addButton("List saved profile names") {
-            runRoot(
-                "B='$base'; for f in \"\$B\"/profiles/*.profile; do " +
-                "[ -f \"\$f\" ] || continue; " +
-                "sed -n '1p' \"\$f\"; done",
-                "Saved profiles"
-            )
+        addSection("SOCKS5 Profiles", "Manage saved proxies securely from the native app.")
+        addButton("Open profile manager") {
+            startActivity(Intent(this, ProfileActivity::class.java))
         }
-        body.addView(label("Use your existing panel to create and change profiles until the native profile editor is ready.", 13f, muted))
+        body.addView(label("Save, connect and delete profiles without Chrome or aShell. Credentials are kept in the root-only core directory.", 13f, muted))
     }
 
     private fun hotspot() {
