@@ -109,76 +109,81 @@ class MainActivity : Activity() {
 
     private fun render() {
         root.removeAllViews()
-
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(15), dp(20), dp(6))
+            setPadding(dp(22), dp(16), dp(20), dp(13))
         }
+        header.addView(Glyph(this, "shield", accent),
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(13) })
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(label("◆  ALSAYED", 22f, ink, true))
-        brand.addView(label("P R O X Y   M A N A G E R", 10f, muted))
+        brand.addView(Design.label(this, "ALSAYED", 21f, ink, true))
+        brand.addView(Design.label(this, "P R O X Y   M A N A G E R", 10f, muted))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        val settingsButton = TextView(this).apply {
-            text = "⚙"
-            textSize = 26f
+        val setting = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            setTextColor(accent)
+            background = Design.ripple(this@MainActivity, Design.raised, 15)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Open settings"
             setOnClickListener { if (!busy) { selected = 3; render() } }
         }
-        header.addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+        setting.addView(Glyph(this, "settings", accent),
+            LinearLayout.LayoutParams(dp(23), dp(23)))
+        header.addView(setting, LinearLayout.LayoutParams(dp(45), dp(45)))
         root.addView(header)
 
         val scroller = ScrollView(this).apply {
-            isFillViewport = false
             clipToPadding = false
+            isVerticalScrollBarEnabled = false
         }
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(25))
+            setPadding(dp(19), dp(3), dp(19), dp(29))
         }
         scroller.addView(body)
         root.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
-
         when (selected) {
             0 -> home()
             1 -> profiles()
             2 -> apps()
             else -> settings()
         }
-
-        output = label("Ready", 12f, muted).apply {
-            maxLines = 2
+        output = label("Ready", 11f, muted).apply {
+            maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(22), dp(4), dp(22), dp(5))
+            setPadding(dp(20), dp(7), dp(20), dp(7))
         }
         root.addView(output, LinearLayout.LayoutParams(-1, -2))
 
+        val tabs = listOf("Home", "Profiles", "Apps", "Settings")
+        val symbols = listOf("home", "profiles", "apps", "settings")
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(7), dp(8), dp(12))
-            background = rounded(surface)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(7), dp(6), dp(7), dp(9))
+            background = Design.shape(this@MainActivity, surface, 22)
         }
-        val navLabels = listOf("HOME", "PROFILES", "APPS", "SETTINGS")
-        navLabels.forEachIndexed { index, item ->
-            val button = TextView(this).apply {
-                text = item
+        tabs.forEachIndexed { index, name ->
+            val chosen = selected == index
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                textSize = 11f
-                letterSpacing = 0.06f
-                setTypeface(null, if (selected == index) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(if (selected == index) accent else muted)
-                background = rounded(if (selected == index) Color.rgb(27, 64, 95) else surface)
+                background = Design.ripple(this@MainActivity,
+                    if (chosen) Color.rgb(29, 72, 102) else surface, 17)
+                isFocusable = true
+                contentDescription = name
                 setOnClickListener {
-                    if (!busy) {
-                        if (selected != index) { selected = index; render() }
-                    }
+                    if (!busy && selected != index) { selected = index; render() }
                 }
             }
-            nav.addView(button, LinearLayout.LayoutParams(0, dp(61), 1f).apply {
-                leftMargin = dp(2)
-                rightMargin = dp(2)
+            item.addView(Glyph(this, symbols[index], if (chosen) accent else muted),
+                LinearLayout.LayoutParams(dp(23), dp(23)))
+            item.addView(Design.label(this, name, 11f, if (chosen) ink else muted, chosen).apply {
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+            nav.addView(item, LinearLayout.LayoutParams(0, dp(61), 1f).apply {
+                leftMargin = dp(2); rightMargin = dp(2)
             })
         }
         root.addView(nav)
