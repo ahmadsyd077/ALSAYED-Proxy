@@ -161,12 +161,15 @@ class StudioActivity : ComponentActivity() {
     private fun refresh() {
         core.status { r ->
             installed = !r.output.contains("CORE_MISSING")
-            connected = r.ok && r.output.lineSequence().any { it.trim() == "ACTIVE" } &&
-                r.output.lineSequence().any { it.trim() == "ENGINE_RUNNING" } &&
-                !r.output.lineSequence().any { it.trim() == "TRANSITION" }
+            // Preserve the ability to stop an interrupted or unhealthy route.
+            val lines = r.output.lineSequence().map { it.trim() }.toSet()
+            connected = r.ok && ("ACTIVE" in lines || "TRANSITION" in lines)
+            val processReady = "ENGINE_RUNNING" in lines
+            val hooksReady = "ROUTING_PRESENT" in lines
             status = when {
                 !installed -> "Initial setup required"
                 r.output.contains("TRANSITION") -> "Updating connection"
+                connected && (!processReady || !hooksReady) -> "Routing active — attention required"
                 connected -> "Active — connection unverified"
                 r.ok -> "Ready to connect"
                 else -> "Unable to verify status"
@@ -684,7 +687,7 @@ class StudioActivity : ComponentActivity() {
                 }
             }
             ActionCard(getString(R.string.audit_card), getString(R.string.audit_desc), Icons.Rounded.Speed) {
-                if (!busy) startActivity(Intent(this, NetworkAuditActivity::class.java))
+                if (!busy) startActivity(Intent(this@StudioActivity, NetworkAuditActivity::class.java))
             }
             ActionCard("Detailed diagnostics", "Inspect engine operation", Icons.Rounded.Speed) {
                 if (report.isNotEmpty()) dialog = report.take(4000)

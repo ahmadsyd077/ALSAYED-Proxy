@@ -22,3 +22,6 @@ Google Play opening/download/update, actual protected device and tether client p
 Main remains at the original baseline. The audit app adds no persistent root files and does not replace the v7 installer. Remove the audit build or reinstall a correctly signed previous build using normal Android update rules; preserve /data/adb/alsayed-proxy. Do not clear profiles. If the signing identity differs, stop and verify signing before uninstalling.
 ## Test status
 Shell syntax and mocked snapshot tests run in CI. Real-device acceptance: pending. Build outcome must be read from CI, not assumed.
+
+## Follow-up
+The native controller now validates the recorded PID executable and checks the presence of project routing hooks. An interrupted or unhealthy active marker remains stoppable. A profile test's displayed duration uses curl total elapsed time (SOCKS5, TLS, HTTP), not only TCP connect time. This is still not end-to-end TPROXY verification. The first audit CI run passed its shell fixture tests but failed Kotlin compilation because the ColumnScope receiver was passed as the Android Intent context; the explicit Activity receiver corrects this.

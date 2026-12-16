@@ -55,8 +55,12 @@ class CoreClient(private val context: Context) {
             "if [ -f \"\$B/transition\" ]; then echo TRANSITION; fi; " +
             "if [ -f \"\$B/pid\" ]; then p=\$(cat \"\$B/pid\"); " +
             "case \"\$p\" in ''|*[!0-9]*) echo PID_INVALID;; " +
-            "*) if kill -0 \"\$p\" 2>/dev/null; then echo ENGINE_RUNNING; else echo ENGINE_STOPPED; fi;; esac; " +
+            "*) if [ \"\$p\" -gt 1 ] 2>/dev/null && kill -0 \"\$p\" 2>/dev/null && [ \"\$(readlink /proc/\$p/exe 2>/dev/null)\" = \"\$B/sing-box\" ]; then echo ENGINE_RUNNING; else echo ENGINE_STOPPED; fi;; esac; " +
             "else echo ENGINE_STOPPED; fi; " +
+            "if iptables -t mangle -C OUTPUT -j ASPT_OUT 2>/dev/null && " +
+            "iptables -t mangle -C PREROUTING -j ASPT_IN 2>/dev/null && " +
+            "iptables -t filter -C OUTPUT -j ASPT_KILL 2>/dev/null && " +
+            "ip6tables -t filter -C OUTPUT -j ASPT_V6 2>/dev/null; then echo ROUTING_PRESENT; else echo ROUTING_UNVERIFIED; fi; " +
             "cat \"\$B/server\" 2>/dev/null | head -c 150"
         execute(command, callback = done)
     }
