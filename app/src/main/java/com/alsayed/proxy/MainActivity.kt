@@ -2,6 +2,9 @@ package com.alsayed.proxy
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -155,12 +158,13 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(7), dp(8), dp(12))
             background = rounded(surface)
         }
-        val navLabels = listOf("⌂\nHome", "◫\nProfiles", "▦\nApps", "⚙\nSettings")
+        val navLabels = listOf("HOME", "PROFILES", "APPS", "SETTINGS")
         navLabels.forEachIndexed { index, item ->
             val button = TextView(this).apply {
                 text = item
                 gravity = Gravity.CENTER
-                textSize = 12f
+                textSize = 11f
+                letterSpacing = 0.06f
                 setTypeface(null, if (selected == index) Typeface.BOLD else Typeface.NORMAL)
                 setTextColor(if (selected == index) accent else muted)
                 background = rounded(if (selected == index) Color.rgb(27, 64, 95) else surface)
@@ -192,9 +196,27 @@ class MainActivity : Activity() {
             alpha = if (enabled) 1f else 0.55f
             setOnClickListener { if (enabled && !busy) onClick() }
         }
-        outer.addView(label("⏻", 69f, if (connected) Color.rgb(93, 236, 182) else accent, true).apply {
-            gravity = Gravity.CENTER
-        })
+        val powerColor = if (connected) Color.rgb(93, 236, 182) else accent
+        val powerIcon = object : View(this) {
+            private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = powerColor
+                style = Paint.Style.STROKE
+                strokeWidth = dp(5).toFloat()
+                strokeCap = Paint.Cap.ROUND
+            }
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val cx = width / 2f
+                val cy = height / 2f
+                val radius = minOf(width, height) * 0.30f
+                canvas.drawArc(
+                    RectF(cx - radius, cy - radius, cx + radius, cy + radius),
+                    -48f, 276f, false, brush
+                )
+                canvas.drawLine(cx, cy - radius * 1.30f, cx, cy - radius * 0.15f, brush)
+            }
+        }
+        outer.addView(powerIcon, LinearLayout.LayoutParams(dp(88), dp(88)))
         outer.addView(label(if (connected) "DISCONNECT" else "CONNECT", 12f, ink, true).apply {
             gravity = Gravity.CENTER
         })
@@ -284,7 +306,7 @@ class MainActivity : Activity() {
         body.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
         val metrics = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        metrics.addView(metricTile("TCP CONNECTION", tcp, tcp == "PASS"),
+        metrics.addView(metricTile("TCP", tcp, tcp == "PASS"),
             LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
         metrics.addView(metricTile("UDP / STUN", udp, udp == "PASS"),
             LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
