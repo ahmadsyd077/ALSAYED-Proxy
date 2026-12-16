@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+<string name="audit_title">تشخيص Google Play والشبكة</string>
+<string name="audit_explanation">التقرير للقراءة فقط. الاختبارات النشطة تختبر مسار المحرك، ولا تثبت عمل متجر Google Play أو عدم التسرب. افتح المتجر وجرّب التحميل ثم التقط تقريراً للمقارنة.</string>
+<string name="audit_snapshot">التقاط تقرير الشبكة</string>
+<string name="audit_probes">تشغيل اختبارات المحرك</string>
+<string name="audit_copy">نسخ التقرير</string>
+<string name="audit_copied">تم نسخ التقرير</string>
+<string name="audit_unavailable">تعذر جمع التقرير</string>
+<string name="audit_running">جارٍ جمع النتائج…</string>
+<string name="audit_card">تشخيص Google Play</string>
+<string name="audit_desc">فحص DNS والمسارات وخدمات النظام دون تعديل الشبكة</string>
+</resources>

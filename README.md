@@ -35,3 +35,6 @@ The v6 sequential direct DNS resolver (verified by device installation) is retai
 
 ## 0.4.3 — embedded local Web panel
 Home and Settings now offer Open Web panel. The private panel is started via launch.sh url and loaded in an internal WebView, without launching Chrome. HTTP is enabled only for 127.0.0.1; the main page is restricted to port 8787 and the original panel paths. Existing independent HTTPS test links can open externally only after confirmation. No JavaScript-to-root bridge is added. The bundled v7 installer and its digest are unchanged. The native screen refreshes state after returning from the web panel. Device testing remains required.
+
+## P0 audit branch
+See [P0 audit and real-device acceptance protocol](docs/P0-GOOGLE-PLAY.md). This is an investigation build, not a stable release. The v7 installer is intentionally unchanged.

@@ -167,7 +167,7 @@ class StudioActivity : ComponentActivity() {
             status = when {
                 !installed -> "Initial setup required"
                 r.output.contains("TRANSITION") -> "Updating connection"
-                connected -> "Connected"
+                connected -> "Active — connection unverified"
                 r.ok -> "Ready to connect"
                 else -> "Unable to verify status"
             }
@@ -220,7 +220,7 @@ class StudioActivity : ComponentActivity() {
                     latencies[item.id] = if (result.ok && ms != null) ms + " ms" else "Failed"
                 }
                 "connect" -> {
-                    if (result.ok) { refresh(); dialog = "Profile connected. Run diagnostics to confirm the public IP." }
+                    if (result.ok) { refresh(); dialog = "Profile applied. Run diagnostics and verify the actual app connection." }
                     else dialog = "Connection failed: " + result.output.take(1100)
                 }
                 "delete", "duplicate" -> {
@@ -355,7 +355,7 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun HomeScreen() {
-        val tint by animateColorAsState(if (connected) Mint else Blue, label = "Connection color")
+        val tint by animateColorAsState(if (connected) Color(0xFFF59E0B) else Blue, label = "Connection color")
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -374,7 +374,7 @@ class StudioActivity : ComponentActivity() {
                         shape = RoundedCornerShape(40.dp)
                     ) {
                         Text(
-                            if (connected) "●  CONNECTED" else if (!installed) "SETUP REQUIRED" else "○  STANDBY",
+                            if (connected) "●  ACTIVE · UNVERIFIED" else if (!installed) "SETUP REQUIRED" else "○  STANDBY",
                             modifier = Modifier.padding(horizontal = 17.dp, vertical = 8.dp),
                             fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
                             color = tint
@@ -682,6 +682,9 @@ class StudioActivity : ComponentActivity() {
                         ) { Text("Proxy") }
                     }
                 }
+            }
+            ActionCard(getString(R.string.audit_card), getString(R.string.audit_desc), Icons.Rounded.Speed) {
+                if (!busy) startActivity(Intent(this, NetworkAuditActivity::class.java))
             }
             ActionCard("Detailed diagnostics", "Inspect engine operation", Icons.Rounded.Speed) {
                 if (report.isNotEmpty()) dialog = report.take(4000)

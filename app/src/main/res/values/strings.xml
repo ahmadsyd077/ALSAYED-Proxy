@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+<string name="audit_title">Google Play and network diagnostics</string>
+<string name="audit_explanation">Read-only snapshot. Active probes test the engine outbound, not actual Play Store downloads or leak safety. Reproduce the Play Store problem and take a comparison snapshot.</string>
+<string name="audit_snapshot">Capture network snapshot</string>
+<string name="audit_probes">Run engine outbound probes</string>
+<string name="audit_copy">Copy report</string>
+<string name="audit_copied">Report copied</string>
+<string name="audit_unavailable">Report unavailable</string>
+<string name="audit_running">Collecting results…</string>
+<string name="audit_card">Google Play diagnostics</string>
+<string name="audit_desc">Inspect DNS, routing and system services without changing network settings</string>
+</resources>
