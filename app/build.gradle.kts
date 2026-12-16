@@ -12,8 +12,8 @@ android {
         applicationId = "com.alsayed.proxy"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.4.4-p0-audit"
+        versionCode = 9
+        versionName = "0.5.0-dashboard-dev"
     }
 
     buildFeatures { compose = true }

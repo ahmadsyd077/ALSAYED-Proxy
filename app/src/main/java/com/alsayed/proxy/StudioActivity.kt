@@ -1,6 +1,21 @@
 package com.alsayed.proxy
 
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.app.LocaleManager
+import android.os.Build
+import android.os.LocaleList
+import android.os.PersistableBundle
+import java.util.Locale
+import java.text.DateFormat
+import java.util.Date
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextDirection
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -67,14 +82,32 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Midnight = Color(0xFF091421)
-private val Layer = Color(0xFF142537)
-private val Layer2 = Color(0xFF1B3348)
-private val White = Color(0xFFF2F8FF)
-private val Secondary = Color(0xFF9CB4C9)
-private val Blue = Color(0xFF61C6FF)
-private val Mint = Color(0xFF60E8B7)
-private val Coral = Color(0xFFFF8D94)
+private val Midnight: Color @Composable get() = MaterialTheme.colorScheme.background
+private val Layer: Color @Composable get() = MaterialTheme.colorScheme.surface
+private val Layer2: Color @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+private val White: Color @Composable get() = MaterialTheme.colorScheme.onSurface
+private val Secondary: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+private val Blue: Color @Composable get() = MaterialTheme.colorScheme.primary
+private val Mint: Color @Composable get() = MaterialTheme.colorScheme.secondary
+private val Coral: Color @Composable get() = MaterialTheme.colorScheme.error
+private val Amber = Color(0xFFF59E0B)
+private val DarkEmerald = darkColorScheme(
+    primary = Color(0xFF34D399), onPrimary = Color(0xFF101319),
+    secondary = Color(0xFF10B981), onSecondary = Color(0xFF101319),
+    background = Color(0xFF101319), onBackground = Color(0xFFF1F5F9),
+    surface = Color(0xFF1C242C), onSurface = Color(0xFFF1F5F9),
+    surfaceVariant = Color(0xFF26343D), onSurfaceVariant = Color(0xFFB9C7D1),
+    error = Color(0xFFFF8B8B)
+)
+private val LightEmerald = lightColorScheme(
+    primary = Color(0xFF047857), onPrimary = Color.White,
+    secondary = Color(0xFF059669), onSecondary = Color.White,
+    background = Color(0xFFF7F9FB), onBackground = Color(0xFF18262B),
+    surface = Color.White, onSurface = Color(0xFF18262B),
+    surfaceVariant = Color(0xFFE4F0E9), onSurfaceVariant = Color(0xFF455C57),
+    error = Color(0xFFB91C1C)
+)
+private data class ProfileMeasurement(val latencyMs: Long, val exitIp: String?, val countryCode: String?, val measuredAt: Long)
 private val Shape = RoundedCornerShape(24.dp)
 
 class StudioActivity : ComponentActivity() {
@@ -97,21 +130,35 @@ class StudioActivity : ComponentActivity() {
     private var confirm by mutableStateOf<(() -> Unit)?>(null)
     private val latencies = mutableStateMapOf<String, String>()
     private var returningFromWeb = false
+    private var appearance by mutableStateOf("system")
+    private val measurements = mutableStateMapOf<String, ProfileMeasurement>()
+    private var setupVisible by mutableStateOf(false)
+    private var setupRunning by mutableStateOf(false)
+    private var setupSuccess by mutableStateOf(false)
+    private var setupDetails by mutableStateOf("")
+    private var setupShowDetails by mutableStateOf(false)
+    private var privateWebUrl by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         core = CoreClient(this)
-        window.statusBarColor = android.graphics.Color.rgb(9, 20, 33)
-        window.navigationBarColor = android.graphics.Color.rgb(9, 20, 33)
+        appearance = getSharedPreferences("alsayed-ui", MODE_PRIVATE).getString("appearance", "system")?.takeIf { it in listOf("system", "light", "dark") } ?: "system"
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Blue, onPrimary = Midnight, secondary = Mint,
-                    background = Midnight, surface = Layer, onSurface = White,
-                    onBackground = White, surfaceVariant = Layer2,
-                    onSurfaceVariant = Secondary, error = Coral
-                )
-            ) { AppContent() }
+            val dark = when (appearance) {
+                "light" -> false
+                "dark" -> true
+                else -> isSystemInDarkTheme()
+            }
+            val palette = if (dark) DarkEmerald else LightEmerald
+            SideEffect {
+                window.statusBarColor = palette.background.toArgb()
+                window.navigationBarColor = palette.surface.toArgb()
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
+                }
+            }
+            MaterialTheme(colorScheme = palette) { AppContent() }
         }
         refresh()
         loadProfiles()
@@ -134,6 +181,7 @@ class StudioActivity : ComponentActivity() {
             country = "--"
             report = ""
             latencies.clear()
+            measurements.clear()
             refresh()
             loadProfiles()
             readHotspot()
@@ -214,27 +262,35 @@ class StudioActivity : ComponentActivity() {
     private fun actionProfile(verb: String, item: ProxyEntry) {
         if (busy) return
         busy = true
-        if (verb == "test") latencies[item.id] = "Testing…"
+        if (verb == "test") { latencies[item.id] = "Testing…"; measurements.remove(item.id) }
         core.profile(verb, item.id) { result ->
             busy = false
             when (verb) {
                 "test" -> {
                     val ms = Regex("LATENCY_MS=([0-9]+)").find(result.output)?.groupValues?.get(1)
                     latencies[item.id] = if (result.ok && ms != null) ms + " ms" else "Failed"
+                    measurements.remove(item.id)
+                    if (result.ok && ms != null) {
+                        ms.toLongOrNull()?.let { elapsed ->
+                            val exit = Regex("(?m)^EXIT_IP=([0-9a-fA-F:.]+)$").find(result.output)?.groupValues?.get(1)
+                            val cc = Regex("(?m)^EXIT_COUNTRY=([A-Z]{2})$").find(result.output)?.groupValues?.get(1)
+                            measurements[item.id] = ProfileMeasurement(elapsed, exit, cc, System.currentTimeMillis())
+                        }
+                    }
                 }
                 "connect" -> {
                     if (result.ok) { refresh(); dialog = "Profile applied. Run diagnostics and verify the actual app connection." }
                     else dialog = "Connection failed: " + result.output.take(1100)
                 }
                 "delete", "duplicate" -> {
-                    if (result.ok) loadProfiles() else dialog = result.output.take(1000)
+                    if (result.ok) { measurements.remove(item.id); latencies.remove(item.id); loadProfiles() } else dialog = result.output.take(1000)
                 }
             }
         }
     }
 
     private fun saveProfile(
-        id: String, name: String, host: String, port: String, user: String, pass: String
+        id: String, name: String, host: String, port: String, user: String, pass: String, keepAuth: Boolean
     ) {
         val validIp = host.split('.').let { parts ->
             parts.size == 4 && parts.all {
@@ -243,21 +299,23 @@ class StudioActivity : ComponentActivity() {
         }
         val validPort = (port.toIntOrNull() ?: 0) in 1..65535
         val validName = name.matches(Regex("[a-zA-Z0-9._ -]{1,64}"))
-        val validAuth = (user.isEmpty() && pass.isEmpty()) ||
+        val validAuth = (keepAuth && id.isNotEmpty()) || (user.isEmpty() && pass.isEmpty()) ||
             (user.isNotEmpty() && pass.isNotEmpty() &&
              (user + pass).matches(Regex("[a-zA-Z0-9._@%+=:/-]+")))
         if (!validIp || !validPort || !validName || !validAuth) {
             dialog = "Check the IPv4, port (1–65535), profile name and SOCKS5 credentials."
             return
         }
-        val raw = host + ":" + port + if (user.isEmpty()) "" else ":" + user + ":" + pass
+        val raw = host + ":" + port + if (keepAuth || user.isEmpty()) "" else ":" + user + ":" + pass
         if (busy) return
         busy = true
-        core.profile("save", id, name + "\n" + raw + "\n") { r ->
+        core.profile("save", id, name + "\n" + raw + "\n" + (if (keepAuth) "keep-auth" else "") + "\n") { r ->
             busy = false
             if (r.ok && r.output.contains("PROFILE_SAVED")) {
                 form = false
                 editing = null
+                measurements.remove(id)
+                latencies.remove(id)
                 loadProfiles()
             } else dialog = "Unable to save: " + r.output.take(900)
         }
@@ -270,8 +328,8 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun AppContent() {
-        val tabs = listOf("Home", "Profiles", "Apps", "Settings")
-        val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Dns, Icons.Rounded.Apps, Icons.Rounded.Settings)
+        val tabs = listOf(stringResource(R.string.nav_home), stringResource(R.string.nav_routing), stringResource(R.string.nav_settings))
+        val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Apps, Icons.Rounded.Settings)
         Scaffold(
             containerColor = Midnight,
             topBar = {
@@ -282,10 +340,9 @@ class StudioActivity : ComponentActivity() {
                     Icon(Icons.Rounded.Security, null, tint = Blue, modifier = Modifier.size(35.dp))
                     Spacer(Modifier.width(11.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("ALSAYED", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = White)
-                        Text("PROXY MANAGER", fontSize = 10.sp, letterSpacing = 3.sp, color = Secondary)
+                        Text("AlSayed Proxy", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = White)
                     }
-                    IconButton(onClick = { tab = 3 }) {
+                    IconButton(onClick = { tab = 2 }) {
                         Icon(Icons.Rounded.Settings, "Settings", tint = Secondary)
                     }
                 }
@@ -295,11 +352,11 @@ class StudioActivity : ComponentActivity() {
                     tabs.forEachIndexed { i, name ->
                         NavigationBarItem(
                             selected = tab == i,
-                            onClick = { tab = i; if (i == 1) loadProfiles() },
+                            onClick = { tab = i; if (i == 0) loadProfiles() },
                             icon = { Icon(icons[i], name) },
                             label = { Text(name, fontSize = 11.sp) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Blue, selectedTextColor = White,
+                                selectedIconColor = Blue, selectedTextColor = Blue,
                                 indicatorColor = Layer2, unselectedIconColor = Secondary,
                                 unselectedTextColor = Secondary
                             )
@@ -319,17 +376,34 @@ class StudioActivity : ComponentActivity() {
             ) { page ->
                 when (page) {
                     0 -> HomeScreen()
-                    1 -> ProfilesScreen()
-                    2 -> AppsScreen()
+                    1 -> AppsScreen()
                     else -> SettingsScreen()
                 }
             }
         }
 
+        SetupDialog()
+        privateWebUrl?.let { url ->
+            AlertDialog(
+                onDismissRequest = { privateWebUrl = null },
+                title = { Text(stringResource(R.string.web_reveal)) },
+                text = { Column { Text(stringResource(R.string.web_sensitive_warning), color = Secondary); Text(url, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr)) } },
+                confirmButton = {
+                    TextButton(onClick = { copySensitive(url); privateWebUrl = null }) { Text(stringResource(R.string.copy)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        privateWebUrl = null
+                        val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, url) }
+                        startActivity(Intent.createChooser(send, getString(R.string.share)))
+                    }) { Text(stringResource(R.string.share)) }
+                }
+            )
+        }
         if (dialog.isNotEmpty()) {
             AlertDialog(
                 onDismissRequest = { dialog = ""; confirm = null },
-                title = { Text(if (confirm != null) "Confirm action" else "ALSAYED") },
+                title = { Text(if (confirm != null) stringResource(R.string.confirm_action) else "ALSAYED") },
                 text = { Text(dialog) },
                 confirmButton = {
                     TextButton(onClick = {
@@ -337,136 +411,102 @@ class StudioActivity : ComponentActivity() {
                         dialog = ""
                         confirm = null
                         task?.invoke()
-                    }) { Text(if (confirm == null) "OK" else "Continue") }
+                    }) { Text(stringResource(if (confirm == null) R.string.ok else R.string.continue_action)) }
                 },
                 dismissButton = {
                     if (confirm != null) TextButton(onClick = {
                         dialog = ""
                         confirm = null
-                    }) { Text("Cancel") }
+                    }) { Text(stringResource(R.string.cancel)) }
                 }
             )
         }
         if (form) ProfileEditor(
             entry = editing,
             onDismiss = { form = false; editing = null },
-            onSave = { name, host, port, user, pass ->
-                saveProfile(editing?.id ?: "", name, host, port, user, pass)
+            onSave = { name, host, port, user, pass, keep ->
+                saveProfile(editing?.id ?: "", name, host, port, user, pass, keep)
             }
         )
     }
 
     @Composable
     private fun HomeScreen() {
-        val tint by animateColorAsState(if (connected) Color(0xFFF59E0B) else Blue, label = "Connection color")
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        val tint = if (connected) Amber else Secondary
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
-            Box(
-                Modifier.fillMaxWidth()
-                    .clip(Shape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF194364), Color(0xFF102B43), Color(0xFF13293C))))
-                    .padding(22.dp)
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth()) {
-                    Surface(
-                        color = if (connected) Color(0xFF164A43) else Layer2,
-                        shape = RoundedCornerShape(40.dp)
-                    ) {
-                        Text(
-                            if (connected) "●  ACTIVE · UNVERIFIED" else if (!installed) "SETUP REQUIRED" else "○  STANDBY",
-                            modifier = Modifier.padding(horizontal = 17.dp, vertical = 8.dp),
-                            fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
-                            color = tint
-                        )
-                    }
-                    Spacer(Modifier.height(21.dp))
-                    val breathe by rememberInfiniteTransition(label = "Connected breathing").animateFloat(
-                        initialValue = 0.64f, targetValue = 1f,
-                        animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
-                        label = "Breathing ring"
-                    )
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(170.dp)) {
-                        if (connected) Box(
-                            Modifier.size(166.dp).alpha(breathe * 0.35f)
-                                .border(9.dp, Mint, CircleShape)
-                        )
-                        Box(
-                            Modifier.size(148.dp).clip(CircleShape)
-                                .background(if (connected) Color(0xFF15554A) else Layer2)
-                                .border(2.5.dp, tint, CircleShape)
-                                .clickable(enabled = !busy && installed) {
-                                    ask(if (connected) "Disconnect the active proxy?" else "Start the transparent proxy?") {
-                                        operate(if (connected) "stop" else "start") { refresh() }
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Rounded.PowerSettingsNew, null,
-                                    tint = tint, modifier = Modifier.size(57.dp))
-                                Spacer(Modifier.height(7.dp))
-                                Text(if (connected) "DISCONNECT" else "CONNECT",
-                                    fontWeight = FontWeight.Bold, fontSize = 10.sp,
-                                    letterSpacing = 1.4.sp, color = White)
+            item(key = "device") {
+                Card(Modifier.fillMaxWidth(), shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.device_proxy), color = White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, modifier = Modifier.weight(1f))
+                            Surface(color = Layer2, shape = RoundedCornerShape(30.dp)) {
+                                Text(if (connected) stringResource(R.string.active_unverified) else stringResource(R.string.inactive), color = tint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
                             }
                         }
+                        Spacer(Modifier.height(20.dp))
+                        Box(Modifier.size(132.dp).clip(CircleShape).background(Layer2)
+                            .border(2.dp, if (connected) Amber else Blue, CircleShape)
+                            .clickable(enabled = installed && !busy) {
+                                ask(getString(if (connected) R.string.confirm_stop else R.string.confirm_start)) {
+                                    operate(if (connected) "stop" else "start") { refresh() }
+                                }
+                            }, contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (busy) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 3.dp)
+                                else Icon(Icons.Rounded.PowerSettingsNew, null, tint = if (connected) Amber else Blue, modifier = Modifier.size(45.dp))
+                                Spacer(Modifier.height(6.dp))
+                                Text(stringResource(if (connected) R.string.disconnect else R.string.connect), color = White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(status, fontSize = 15.sp, color = White, textAlign = TextAlign.Center)
+                        Text(stringResource(R.string.verification_note), color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
+                        if (!installed) Button(onClick = { beginSetup() }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 13.dp)) {
+                            Text(stringResource(R.string.setup_install))
+                        }
                     }
-                    Spacer(Modifier.height(16.dp))
-                    AnimatedContent(status, label = "Status text", transitionSpec = {
-                        fadeIn(tween(260)).togetherWith(fadeOut(tween(170)))
-                    }) {
-                        Text(it, color = White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center)
-                    }
-                    Spacer(Modifier.height(7.dp))
-                    Text(if (ip == "--") "Your exit IP appears after diagnostics" else ip,
-                        fontSize = if (ip == "--") 12.sp else 24.sp,
-                        color = if (ip == "--") Secondary else White,
-                        fontWeight = FontWeight.SemiBold)
-                    if (country != "--") Text("EXIT LOCATION  ·  " + country,
-                        fontSize = 11.sp, color = Secondary, letterSpacing = 1.sp)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                MetricCard("TCP", tcp, tcp == "PASS", Modifier.weight(1f))
-                MetricCard("UDP / STUN", udp, udp == "PASS", Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = { refresh() }, modifier = Modifier.weight(1f).height(53.dp),
-                    shape = RoundedCornerShape(17.dp)
-                ) { Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Refresh") }
-                Button(
-                    onClick = { operate("check") }, enabled = !busy && installed,
-                    modifier = Modifier.weight(1.35f).height(53.dp),
-                    shape = RoundedCornerShape(17.dp)
-                ) {
-                    if (busy) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Rounded.Speed, null, Modifier.size(19.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("Diagnostics")
+            item(key = "profiles-title") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.profiles_title), color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    FilledTonalButton(onClick = { editing = null; form = true }, enabled = installed && !busy) {
+                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(stringResource(R.string.profile_add))
+                    }
                 }
             }
-            Text("TCP/UDP checks are engine-side. DNS, IPv6 and kill-switch leaks need separate verification.",
-                color = Secondary, fontSize = 11.sp, lineHeight = 16.sp)
-            if (!installed) {
-                Button(
-                    onClick = { ask("Install the bundled ALSAYED core? Root, Android 15+ ARM64 and internet access are required.") {
-                        busy = true
-                        core.install { r -> busy = false; dialog = if (r.ok) "Core installed." else r.output.take(1200); refresh() }
-                    } },
-                    modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp)
-                ) { Icon(Icons.Rounded.Security, null); Spacer(Modifier.width(8.dp)); Text("Install ALSAYED core") }
+            if (entries.isEmpty()) item(key = "profiles-empty") {
+                Text(stringResource(R.string.profiles_empty), color = Secondary, modifier = Modifier.padding(vertical = 12.dp))
             }
-            ActionCard("Open Web panel", "Original ALSAYED interface • inside the app", Icons.Rounded.Dns) { openWebPanel() }
-            ActionCard("Saved connections", "Manage and test your SOCKS5 profiles", Icons.Rounded.Dns) { tab = 1 }
-            ActionCard("App routing", "Choose which apps use the proxy", Icons.Rounded.Apps) { tab = 2 }
-            if (report.isNotEmpty()) TextButton(onClick = { dialog = report.take(4000) }) {
-                Text("View detailed diagnostics")
+            items(entries, key = { it.id }) { item -> ProfileCard(item) }
+            item(key = "hotspot") { HotspotCard() }
+        }
+    }
+
+    @Composable
+    private fun HotspotCard() {
+        Card(Modifier.fillMaxWidth(), shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.WifiTethering, null, tint = Blue, modifier = Modifier.size(27.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.hotspot_title), fontWeight = FontWeight.SemiBold, fontSize = 19.sp, color = White)
+                }
+                Text(stringResource(R.string.hotspot_legacy_note), color = Secondary, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { ask(getString(R.string.hotspot_change_warning)) { changeHotspot("direct") } }, enabled = installed && !busy, modifier = Modifier.weight(1f)) {
+                        Text((if (hotspotMode == "direct") "✓ " else "") + stringResource(R.string.direct))
+                    }
+                    OutlinedButton(onClick = { ask(getString(R.string.hotspot_change_warning)) { changeHotspot("proxy") } }, enabled = installed && !busy, modifier = Modifier.weight(1f)) {
+                        Text((if (hotspotMode == "proxy") "✓ " else "") + stringResource(R.string.proxy))
+                    }
+                }
             }
         }
     }
@@ -507,47 +547,6 @@ class StudioActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ProfilesScreen() {
-        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text("CONNECTIONS", fontSize = 11.sp, letterSpacing = 2.sp, color = Blue)
-                    Text("Profiles", fontSize = 28.sp, color = White, fontWeight = FontWeight.Bold)
-                }
-                Button(
-                    onClick = { editing = null; form = true },
-                    shape = RoundedCornerShape(15.dp)
-                ) {
-                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Add")
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text("Save, test or connect — just like your web panel.",
-                color = Secondary, fontSize = 12.sp)
-            Spacer(Modifier.height(15.dp))
-            if (entries.isEmpty()) {
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.Dns, null, tint = Blue, modifier = Modifier.size(52.dp))
-                        Spacer(Modifier.height(16.dp))
-                        Text("No saved connections", color = White, fontWeight = FontWeight.SemiBold)
-                        Text("Add your first SOCKS5 profile to begin.", color = Secondary, fontSize = 12.sp)
-                    }
-                }
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 25.dp)) {
-                    items(entries, key = { it.id }) { item ->
-                        ProfileCard(item)
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
     private fun ProfileCard(item: ProxyEntry) {
         var menu by remember { mutableStateOf(false) }
         Card(Modifier.fillMaxWidth().animateContentSize(),
@@ -563,20 +562,28 @@ class StudioActivity : ComponentActivity() {
                     Column(Modifier.weight(1f)) {
                         Text(item.name, color = White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                         Spacer(Modifier.height(4.dp))
-                        Text("SOCKS5  ·  " + item.endpoint, color = Secondary, fontSize = 12.sp)
+                        val measured = measurements[item.id]
+                        if (measured?.exitIp != null) {
+                            Text(measured.exitIp, color = White, fontSize = 13.sp,
+                                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr))
+                            val cc = measured.countryCode
+                            val location = cc?.let { Locale("", it).getDisplayCountry(Locale.getDefault()) }
+                            Text(location ?: stringResource(R.string.location_unavailable), color = Secondary, fontSize = 12.sp)
+                        } else Text(stringResource(R.string.no_exit_measurement), color = Secondary, fontSize = 12.sp)
                     }
                     Box {
                         IconButton(onClick = { menu = true }) {
                             Icon(Icons.Rounded.MoreVert, "More profile actions", tint = Secondary)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Edit") },
+                            DropdownMenuItem(text = { Text(stringResource(R.string.profile_edit)) },
                                 leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                                 onClick = { menu = false; editing = item; form = true })
-                            DropdownMenuItem(text = { Text("Duplicate") },
+                            DropdownMenuItem(text = { Text(stringResource(R.string.profile_duplicate)) },
                                 leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                                 onClick = { menu = false; actionProfile("duplicate", item) })
-                            DropdownMenuItem(text = { Text("Delete", color = Coral) },
+                            DropdownMenuItem(text = { Text(stringResource(R.string.profile_delete), color = Coral) },
+                                enabled = !connected && !busy,
                                 leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = Coral) },
                                 onClick = { menu = false; ask("Delete " + item.name + "?") {
                                     actionProfile("delete", item)
@@ -591,23 +598,28 @@ class StudioActivity : ComponentActivity() {
                         onClick = { actionProfile("test", item) },
                         enabled = !busy, modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
-                    ) { Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("Test") }
+                    ) { Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(R.string.profile_test)) }
                     Button(
                         onClick = { ask("Connect with " + item.name + "? This changes transparent routing.") {
                             actionProfile("connect", item)
                         } },
                         enabled = !busy, modifier = Modifier.weight(1.2f),
                         shape = RoundedCornerShape(14.dp)
-                    ) { Icon(Icons.Rounded.PowerSettingsNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("Connect") }
+                    ) { Icon(Icons.Rounded.PowerSettingsNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(R.string.connect)) }
                 }
                 AnimatedVisibility(latencies[item.id] != null) {
-                    Text(
-                        if (latencies[item.id] == "Testing…") "Testing connection…" else
-                            "Test result  ·  " + latencies[item.id],
-                        modifier = Modifier.padding(top = 11.dp),
-                        color = if (latencies[item.id] == "Failed") Coral else Mint,
-                        fontSize = 12.sp
-                    )
+                    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        val measurement = measurements[item.id]
+                        if (measurement != null) {
+                            val tone = when {
+                                measurement.latencyMs < 250 -> Mint
+                                measurement.latencyMs < 800 -> Amber
+                                else -> Coral
+                            }
+                            Text(stringResource(R.string.latency_value, measurement.latencyMs), color = tone, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.last_test, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(measurement.measuredAt))), color = Secondary, fontSize = 11.sp)
+                        } else Text(if (latencies[item.id] == "Testing…") stringResource(R.string.testing) else stringResource(R.string.test_failed), color = Secondary, fontSize = 12.sp)
+                    }
                 }
             }
         }
@@ -618,84 +630,159 @@ class StudioActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)) {
             Text("APP CONTROL", color = Blue, fontSize = 11.sp, letterSpacing = 2.sp)
-            Text("App routing", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.routing_title), color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(13.dp))
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
                 Column(Modifier.padding(20.dp)) {
                     Icon(Icons.Rounded.Apps, null, modifier = Modifier.size(33.dp), tint = Blue)
                     Spacer(Modifier.height(14.dp))
-                    Text("Choose your traffic", fontWeight = FontWeight.SemiBold,
+                    Text(stringResource(R.string.routing_choose), fontWeight = FontWeight.SemiBold,
                         fontSize = 19.sp, color = White)
-                    Text("All apps, exclude selected, or route selected apps only.",
+                    Text(stringResource(R.string.routing_modes),
                         fontSize = 13.sp, color = Secondary)
                     Spacer(Modifier.height(18.dp))
                     Button(
                         onClick = { startActivity(Intent(this@StudioActivity, RoutingActivity::class.java)) },
                         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(15.dp)
-                    ) { Text("Manage installed apps") }
+                    ) { Text(stringResource(R.string.routing_manage)) }
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text("App-specific routing uses the system Root engine. Shared Android UIDs cannot be split individually.",
+            Text(stringResource(R.string.routing_shared),
                 color = Secondary, fontSize = 12.sp)
         }
     }
 
     @Composable
     private fun SettingsScreen() {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            Text("PREFERENCES", color = Blue, fontSize = 11.sp, letterSpacing = 2.sp)
-            Text("Settings", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            ActionCard("Open Web panel", "Use the original local web interface", Icons.Rounded.Dns) { openWebPanel() }
-            ActionCard("Setup or update core", "Install verified engine components", Icons.Rounded.Security) {
-                ask("Install / update core? Disconnect first. Root and internet required.") {
-                    busy = true
-                    core.install { r ->
-                        busy = false
-                        dialog = if (r.ok) "Installation finished." else r.output.take(1100)
-                        refresh()
-                    }
-                }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.nav_settings), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.group_engine), color = Blue, fontWeight = FontWeight.SemiBold)
+            ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
+                ask(getString(R.string.setup_confirm)) { beginSetup() }
             }
+            Text(stringResource(R.string.group_appearance), color = Blue, fontWeight = FontWeight.SemiBold)
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-                Column(Modifier.padding(18.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.WifiTethering, null, tint = Blue)
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text("Hotspot sharing", color = White, fontWeight = FontWeight.SemiBold)
-                            Text("Current mode: " + hotspotMode.uppercase(),
-                                fontSize = 12.sp, color = Secondary)
+                Column(Modifier.padding(15.dp)) {
+                    Text(stringResource(R.string.theme_title), fontWeight = FontWeight.SemiBold)
+                    listOf("system" to R.string.system_default, "light" to R.string.light_mode, "dark" to R.string.dark_mode).forEach { (value, label) ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            appearance = value
+                            getSharedPreferences("alsayed-ui", MODE_PRIVATE).edit().putString("appearance", value).apply()
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = appearance == value, onClick = {
+                                appearance = value
+                                getSharedPreferences("alsayed-ui", MODE_PRIVATE).edit().putString("appearance", value).apply()
+                            })
+                            Text(stringResource(label))
                         }
                     }
-                    Spacer(Modifier.height(15.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = { ask("Use Direct hotspot mode? This can restart the active routing policy.") {
-                                changeHotspot("direct")
-                            } }, enabled = !busy,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Direct") }
-                        Button(
-                            onClick = { ask("Use Proxy hotspot mode? This can restart the active routing policy.") {
-                                changeHotspot("proxy")
-                            } }, enabled = !busy,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Proxy") }
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        Text(stringResource(R.string.language_title), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                        val manager = getSystemService(LocaleManager::class.java)
+                        val current = manager?.applicationLocales?.get(0)?.language.orEmpty()
+                        listOf("" to R.string.system_default, "en" to R.string.english, "ar" to R.string.arabic).forEach { (value, label) ->
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                                manager?.applicationLocales = if (value.isEmpty()) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(value)
+                            }) {
+                                RadioButton(selected = current == value, enabled = !busy, onClick = {
+                                    manager?.applicationLocales = if (value.isEmpty()) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(value)
+                                })
+                                Text(stringResource(label))
+                            }
+                        }
                     }
                 }
             }
-            ActionCard(getString(R.string.audit_card), getString(R.string.audit_desc), Icons.Rounded.Speed) {
+            Text(stringResource(R.string.group_web), color = Blue, fontWeight = FontWeight.SemiBold)
+            ActionCard(stringResource(R.string.web_open), stringResource(R.string.web_desc), Icons.Rounded.Dns) { openWebPanel() }
+            Text("http://127.0.0.1:8787/", color = Secondary, fontSize = 12.sp,
+                style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr))
+            OutlinedButton(onClick = { revealWebUrl() }, enabled = installed && !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.web_reveal))
+            }
+            Text(stringResource(R.string.group_support), color = Blue, fontWeight = FontWeight.SemiBold)
+            ActionCard(stringResource(R.string.audit_card), stringResource(R.string.audit_desc), Icons.Rounded.Speed) {
                 if (!busy) startActivity(Intent(this@StudioActivity, NetworkAuditActivity::class.java))
             }
-            ActionCard("Detailed diagnostics", "Inspect engine operation", Icons.Rounded.Speed) {
+            ActionCard(stringResource(R.string.diagnostics), stringResource(R.string.diagnostics_desc), Icons.Rounded.Speed) {
                 if (report.isNotEmpty()) dialog = report.take(4000)
                 else operate("check") { dialog = report.take(4000) }
             }
-            Text("Root + ARM64 + Android 15 or newer required. No VPNService.",
-                fontSize = 12.sp, color = Secondary)
+            Text("0.5.0-dashboard-dev", color = Secondary, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
         }
+    }
+
+    private fun revealWebUrl() {
+        if (busy) return
+        ask(getString(R.string.web_sensitive_warning)) {
+            busy = true
+            core.execute("sh /data/adb/alsayed-proxy/launch.sh url", seconds = 35) { r ->
+                busy = false
+                privateWebUrl = r.output.lineSequence().map { it.trim() }.firstOrNull {
+                    it.matches(Regex("http://127\\.0\\.0\\.1:8787/#[0-9a-f]{64}"))
+                }?.takeIf { r.ok }
+                if (privateWebUrl == null) dialog = getString(R.string.web_unavailable)
+            }
+        }
+    }
+
+    private fun copySensitive(text: String) {
+        val clip = ClipData.newPlainText("AlSayed private URL", text)
+        if (Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+    }
+
+    private fun beginSetup() {
+        if (busy) return
+        setupVisible = true; setupRunning = true; setupSuccess = false; setupShowDetails = false; setupDetails = ""
+        busy = true
+        core.install { result ->
+            busy = false; setupRunning = false; setupSuccess = result.ok
+            // The installer skips browser launch. Redact any accidental private URL before display.
+            setupDetails = result.output.replace(Regex("http://127\\.0\\.0\\.1:8787/#[0-9a-f]{64}"), "[private URL redacted]").take(5000)
+            refresh(); loadProfiles(); readHotspot()
+        }
+    }
+
+    @Composable
+    private fun SetupDialog() {
+        if (!setupVisible) return
+        val pulse by rememberInfiniteTransition(label = "Setup shield").animateFloat(
+            initialValue = 0.93f, targetValue = 1.05f,
+            animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "Shield pulse")
+        AlertDialog(onDismissRequest = { if (!setupRunning) setupVisible = false },
+            title = { Text(stringResource(if (setupRunning) R.string.setup_running else if (setupSuccess) R.string.setup_done else R.string.setup_failed)) },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Icon(if (setupSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.Security, null,
+                        modifier = Modifier.size(78.dp).scale(if (setupRunning) pulse else 1f),
+                        tint = if (!setupRunning && !setupSuccess) Coral else Blue)
+                    Spacer(Modifier.height(14.dp))
+                    if (setupRunning) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(9.dp))
+                        Text(stringResource(R.string.setup_real_progress), color = Secondary, fontSize = 13.sp)
+                    } else if (!setupSuccess) {
+                        TextButton(onClick = { setupShowDetails = !setupShowDetails }) { Text(stringResource(R.string.view_details)) }
+                        if (setupShowDetails) Text(setupDetails, modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()), fontSize = 11.sp)
+                        TextButton(onClick = {
+                            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("AlSayed setup report", setupDetails))
+                        }) { Text(stringResource(R.string.copy_error)) }
+                    }
+                }
+            },
+            confirmButton = {
+                if (!setupRunning) TextButton(onClick = {
+                    if (setupSuccess) setupVisible = false else beginSetup()
+                }) { Text(stringResource(if (setupSuccess) R.string.done else R.string.retry)) }
+            },
+            dismissButton = { if (!setupRunning && !setupSuccess) TextButton(onClick = { setupVisible = false }) { Text(stringResource(R.string.cancel)) } }
+        )
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -703,7 +790,7 @@ class StudioActivity : ComponentActivity() {
     private fun ProfileEditor(
         entry: ProxyEntry?,
         onDismiss: () -> Unit,
-        onSave: (String, String, String, String, String) -> Unit
+        onSave: (String, String, String, String, String, Boolean) -> Unit
     ) {
         var name by remember(entry?.id) { mutableStateOf(entry?.name ?: "") }
         var host by remember(entry?.id) { mutableStateOf(entry?.endpoint?.substringBefore(':') ?: "") }
@@ -711,6 +798,7 @@ class StudioActivity : ComponentActivity() {
         var username by remember(entry?.id) { mutableStateOf("") }
         var password by remember(entry?.id) { mutableStateOf("") }
         var visible by remember { mutableStateOf(false) }
+        var keepAuth by remember(entry?.id) { mutableStateOf(entry != null) }
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             containerColor = Layer,
@@ -718,31 +806,37 @@ class StudioActivity : ComponentActivity() {
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
-                Text("PROFILE EDITOR  ·  SOCKS5", color = Blue, fontSize = 11.sp, letterSpacing = 1.5.sp)
+                Text(stringResource(R.string.editor_title), color = Blue, fontSize = 11.sp, letterSpacing = 1.5.sp)
                 Spacer(Modifier.height(5.dp))
-                Text(if (entry == null) "Add proxy" else "Edit proxy",
+                Text(stringResource(if (entry == null) R.string.add_proxy else R.string.edit_proxy),
                     fontSize = 25.sp, color = White, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(19.dp))
                 OutlinedTextField(value = name, onValueChange = { name = it },
-                    label = { Text("Profile name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    label = { Text(stringResource(R.string.profile_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(11.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     OutlinedTextField(value = host, onValueChange = { host = it },
-                        label = { Text("Server IPv4") }, singleLine = true,
+                        label = { Text(stringResource(R.string.server_ip)) }, singleLine = true,
                         modifier = Modifier.weight(1.6f))
                     OutlinedTextField(value = port, onValueChange = { port = it },
-                        label = { Text("Port") }, singleLine = true,
+                        label = { Text(stringResource(R.string.port)) }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(0.8f))
                 }
                 Spacer(Modifier.height(19.dp))
-                Text("AUTHENTICATION  ·  OPTIONAL", fontSize = 11.sp, color = Secondary, letterSpacing = 1.sp)
+                Text(stringResource(R.string.auth_optional), fontSize = 11.sp, color = Secondary, letterSpacing = 1.sp)
                 Spacer(Modifier.height(8.dp))
+                if (entry != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = keepAuth, onCheckedChange = { keepAuth = it })
+                    Text(stringResource(R.string.keep_credentials))
+                }
                 OutlinedTextField(value = username, onValueChange = { username = it },
-                    label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    enabled = !keepAuth,
+                    label = { Text(stringResource(R.string.username)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(9.dp))
                 OutlinedTextField(value = password, onValueChange = { password = it },
-                    label = { Text("Password") }, singleLine = true,
+                    enabled = !keepAuth,
+                    label = { Text(stringResource(R.string.password)) }, singleLine = true,
                     visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { visible = !visible }) {
@@ -750,17 +844,16 @@ class StudioActivity : ComponentActivity() {
                                 "Toggle password")
                         }
                     }, modifier = Modifier.fillMaxWidth())
-                if (entry != null) Text("Re-enter credentials if the proxy requires authentication.",
-                    fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(top = 9.dp))
+                if (entry != null && !keepAuth) Text(stringResource(R.string.replace_credentials), fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(top = 9.dp))
                 Spacer(Modifier.height(21.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
-                        Text("Cancel")
+                        Text(stringResource(R.string.cancel))
                     }
                     Button(
-                        onClick = { onSave(name.trim(), host.trim(), port.trim(), username, password) },
+                        onClick = { onSave(name.trim(), host.trim(), port.trim(), username, password, keepAuth) },
                         enabled = !busy, modifier = Modifier.weight(1.5f)
-                    ) { Text("Save profile") }
+                    ) { Text(stringResource(R.string.profile_save)) }
                 }
             }
         }

@@ -25,6 +25,9 @@ case "${1:-}" in
  save)
   IFS= read -r name || exit 1
   IFS= read -r raw || exit 1
+  keep=
+  IFS= read -r keep || :
+  case "$keep" in ""|keep-auth) ;; *) exit 1;; esac
   case "$name" in ''|*[!a-zA-Z0-9._\ -]*) echo "Invalid name"; exit 1;; esac
   [ "${#name}" -le 64 ] || exit 1
   case "$raw" in ''|*[!a-zA-Z0-9._@%+=:/-]*) echo "Invalid proxy characters"; exit 1;; esac
@@ -40,6 +43,17 @@ case "${1:-}" in
   else
     id=$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')
     valid_id "$id" || exit 1
+  fi
+  if [ "$keep" = keep-auth ]; then
+   [ -f "$P/$id.profile" ] && [ "$tail" = "$port" ] || exit 1
+   oldraw=$(sed -n '2p' "$P/$id.profile")
+   oldrest=$(printf '%s' "$oldraw" | cut -d: -f2-)
+   oldport=$(printf '%s' "$oldrest" | cut -d: -f1)
+   if [ "$oldrest" != "$oldport" ]; then
+    auth=$(printf '%s' "$oldrest" | cut -d: -f2-)
+    case "$auth" in *[!a-zA-Z0-9._@%+=:/-]*|'' ) exit 1;; esac
+    raw="$raw:$auth"
+   fi
   fi
   tmp="$P/$id.tmp"
   printf '%s\n%s\n' "$name" "$raw" > "$tmp"
@@ -72,11 +86,15 @@ case "${1:-}" in
     pass=${auth#*:}
   fi
   [ -x "$B/bin/curl.real" ] || { echo "Curl unavailable"; exit 1; }
-  elapsed=$({
+  trace=$({
     printf 'proxy = "socks5h://%s:%s"\n' "$host" "$port"
     if [ -n "$user" ]; then printf 'proxy-user = "%s:%s"\n' "$user" "$pass"; fi
-  } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 15 --max-time 30 -fsS -o /dev/null -w '%{time_total}' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo "TEST_FAILED"; exit 1; }
-  printf '%s\n' "$elapsed" | awk '/^[0-9]+[.][0-9]+$/ {printf "LATENCY_MS=%.0f\n", $1*1000; ok=1} END{if(!ok)exit 1}';;
+  } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 15 --max-time 30 -fsS -w '\nASPT_TIME=%{time_total}\n' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo "TEST_FAILED"; exit 1; }
+  printf '%s\n' "$trace" | awk '
+   /^ASPT_TIME=[0-9]+[.][0-9]+$/ {sub(/^ASPT_TIME=/,"");printf "LATENCY_MS=%.0f\n",$0*1000; ok=1}
+   /^ip=[0-9a-fA-F:.]+$/ && length($0)<=48 {sub(/^ip=/,"");print "EXIT_IP=" $0}
+   /^loc=[A-Z][A-Z]$/ {sub(/^loc=/,"");print "EXIT_COUNTRY=" $0}
+   END{if(!ok)exit 1}';;
  connect)
   id=${2:-}
   valid_id "$id" || exit 1
@@ -85,6 +103,7 @@ case "${1:-}" in
   raw=$(sed -n '2p' "$f")
   printf '%s\n' "$raw" | sh "$B/tool.sh" switch-profile;;
  delete)
+  [ ! -f "$B/active" ] && [ ! -f "$B/transition" ] || { echo "Disconnect before deleting a profile"; exit 1; }
   id=${2:-}
   valid_id "$id" || exit 1
   [ -f "$P/$id.profile" ] || exit 1

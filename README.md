@@ -38,3 +38,6 @@ Home and Settings now offer Open Web panel. The private panel is started via lau
 
 ## P0 audit branch
 See [P0 audit and real-device acceptance protocol](docs/P0-GOOGLE-PLAY.md). This is an investigation build, not a stable release. The v7 installer is intentionally unchanged.
+
+## Dashboard development branch (0.5.0-dev)
+Emerald Compose light/dark/system themes, three navigation items, profile cards in Home, legacy hotspot mode card (not independent), measured per-profile HTTPS exit metadata, private web URL reveal/copy/share and an indeterminate setup shield. New dashboard resources include English and Arabic; existing legacy screens and all messages are not fully localized. Native edit now preserves saved credentials by default; profile delete is blocked while the old core is active. The independent hotspot engine, recovery/rotation monitoring, notifications/tile and Google Play fix are not implemented. No installer change. Do not merge as a stable release until P0 and all device gates pass.
