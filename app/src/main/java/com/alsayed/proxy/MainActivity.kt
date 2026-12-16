@@ -200,6 +200,7 @@ class MainActivity : Activity() {
             }
         }
         addButton("Add SOCKS5 / Manage profiles") { startActivity(Intent(this, ProfileActivity::class.java)) }
+        addButton("Manage App Routing") { startActivity(Intent(this, RoutingActivity::class.java)) }
         addButton("Import a verified installer file") { chooseInstaller() }
         body.addView(label("Includes the verified 4.2.3 Final ARM64 v4 installer. sing-box and curl are downloaded securely by the installer as needed.", 12f, muted))
         addSection("Connection diagnostics", "Run a manual test; results describe the engine's outbound traffic.")
@@ -391,19 +392,19 @@ class MainActivity : Activity() {
     }
 
     private fun apps() {
-        addSection("App Routing", "Current stored preferences (read-only in this first APK).")
-        addButton("View app routing") {
+        addSection("App Routing", "Change which apps use the proxy without Chrome.")
+        addButton("Manage App Routing") {
+            startActivity(Intent(this, RoutingActivity::class.java))
+        }
+        addButton("Read current routing") {
             runRoot(
-                "B='$base'; " +
-                "echo 'Mode:'; cat \"\$B/app-mode\" 2>/dev/null || echo all; " +
-                "echo 'Exclude selections:'; wc -l < \"\$B/apps-exclude\" 2>/dev/null || echo 0; " +
-                "echo 'Selected-only selections:'; wc -l < \"\$B/apps-only\" 2>/dev/null || echo 0; " +
-                "echo 'Names cached:'; ls -1 \"\$B/app-info-cache\" 2>/dev/null | wc -l; " +
-                "echo 'Icons cached:'; ls -1 \"\$B/icon-cache\" 2>/dev/null | wc -l",
+                "B='$base'; echo 'MODE:'; cat \"\$B/app-mode\" 2>/dev/null || echo all; " +
+                "echo 'EXCLUDED:'; wc -l < \"\$B/apps-exclude\" 2>/dev/null || echo 0; " +
+                "echo 'ONLY:'; wc -l < \"\$B/apps-only\" 2>/dev/null || echo 0",
                 "App Routing"
             )
         }
-        body.addView(label("Changing individual application selections will be implemented after checking compatibility with Android 15/16.", 13f, muted))
+        body.addView(label("All Apps, Exclude Selected and Selected Only are supported. Shared Android UIDs cannot be isolated separately.", 13f, muted))
     }
 
     private fun profiles() {
