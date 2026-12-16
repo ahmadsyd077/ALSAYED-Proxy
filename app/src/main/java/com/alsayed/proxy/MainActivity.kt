@@ -104,47 +104,111 @@ class MainActivity : Activity() {
 
     private fun render() {
         root.removeAllViews()
-        root.addView(label("◈  ALSAYED", 25f, accent, true).apply {
-            gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(-1, dp(56)))
-        root.addView(label("PROXY MANAGER     •     ARM64", 11f, muted).apply {
-            gravity = Gravity.CENTER
-        })
-        val nav = LinearLayout(this).apply {
+
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(4), dp(6), dp(4), dp(6))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), dp(15), dp(20), dp(6))
         }
-        val tabs = listOf("Home", "Apps", "Profiles", "Hotspot", "Logs")
-        tabs.forEachIndexed { index, name ->
-            val b = action(name) {
-                selected = index
-                render()
-            }.apply {
-                textSize = 11f
-                setPadding(0, 0, 0, 0)
-                if (selected == index) background = rounded(Color.rgb(35, 77, 118))
-            }
-            nav.addView(b, LinearLayout.LayoutParams(0, dp(49), 1f))
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(label("◆  ALSAYED", 22f, ink, true))
+        brand.addView(label("P R O X Y   M A N A G E R", 10f, muted))
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        val settingsButton = TextView(this).apply {
+            text = "⚙"
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+            setOnClickListener { if (!busy) { selected = 3; render() } }
         }
-        root.addView(nav)
-        val scroller = ScrollView(this)
+        header.addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+        root.addView(header)
+
+        val scroller = ScrollView(this).apply {
+            isFillViewport = false
+            clipToPadding = false
+        }
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(15), dp(18), dp(16))
+            setPadding(dp(20), dp(8), dp(20), dp(25))
         }
         scroller.addView(body)
         root.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+
         when (selected) {
             0 -> home()
-            1 -> apps()
-            2 -> profiles()
-            3 -> hotspot()
-            else -> logs()
+            1 -> profiles()
+            2 -> apps()
+            else -> settings()
         }
-        output = label("Ready. Root access is requested only when needed.", 13f, muted)
-        output.setPadding(dp(15), dp(12), dp(15), dp(18))
-        output.maxLines = 12
+
+        output = label("Ready", 12f, muted).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(22), dp(4), dp(22), dp(5))
+        }
         root.addView(output, LinearLayout.LayoutParams(-1, -2))
+
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(7), dp(8), dp(12))
+            background = rounded(surface)
+        }
+        val navLabels = listOf("⌂\nHome", "◫\nProfiles", "▦\nApps", "⚙\nSettings")
+        navLabels.forEachIndexed { index, item ->
+            val button = TextView(this).apply {
+                text = item
+                gravity = Gravity.CENTER
+                textSize = 12f
+                setTypeface(null, if (selected == index) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (selected == index) accent else muted)
+                background = rounded(if (selected == index) Color.rgb(27, 64, 95) else surface)
+                setOnClickListener {
+                    if (!busy) {
+                        if (selected != index) { selected = index; render() }
+                    }
+                }
+            }
+            nav.addView(button, LinearLayout.LayoutParams(0, dp(61), 1f).apply {
+                leftMargin = dp(2)
+                rightMargin = dp(2)
+            })
+        }
+        root.addView(nav)
+    }
+
+    private fun largePowerButton(connected: Boolean, enabled: Boolean, onClick: () -> Unit): View {
+        val outer = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            orientation = LinearLayout.VERTICAL
+            val circle = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (connected) Color.rgb(19, 92, 83) else Color.rgb(20, 67, 100))
+                setStroke(dp(3), if (connected) Color.rgb(65, 218, 167) else accent)
+            }
+            background = circle
+            elevation = dp(7).toFloat()
+            alpha = if (enabled) 1f else 0.55f
+            setOnClickListener { if (enabled && !busy) onClick() }
+        }
+        outer.addView(label("⏻", 69f, if (connected) Color.rgb(93, 236, 182) else accent, true).apply {
+            gravity = Gravity.CENTER
+        })
+        outer.addView(label(if (connected) "DISCONNECT" else "CONNECT", 12f, ink, true).apply {
+            gravity = Gravity.CENTER
+        })
+        return outer
+    }
+
+    private fun metricTile(title: String, value: String, good: Boolean): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(15), dp(15), dp(15))
+            background = rounded(surface)
+            addView(label(title, 12f, muted))
+            addView(label(value, 21f, if (good) Color.rgb(78, 225, 165) else ink, true))
+        }
     }
 
     private fun infoCard(title: String, detail: String, emphasized: Boolean = false) {
@@ -162,96 +226,155 @@ class MainActivity : Activity() {
     }
 
     private fun home() {
+        val connected = statusText.startsWith("Connected")
+        val disconnected = statusText == "Disconnected"
+        val coreMissing = statusText == "Core not installed"
+        val ready = connected || disconnected
+
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val bg = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(22, 79, 117), Color.rgb(22, 39, 67)))
-            bg.cornerRadius = dp(23).toFloat()
-            background = bg
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-            elevation = dp(4).toFloat()
+            gravity = Gravity.CENTER_HORIZONTAL
+            val gradient = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(19, 68, 101), Color.rgb(14, 32, 54), Color.rgb(17, 39, 61)))
+            gradient.cornerRadius = dp(25).toFloat()
+            background = gradient
+            setPadding(dp(15), dp(24), dp(15), dp(22))
+            elevation = dp(3).toFloat()
         }
-        hero.addView(label("NETWORK STATUS", 12f, Color.rgb(163, 220, 251), true))
-        hero.addView(label(statusText, 23f, ink, true))
-        hero.addView(label("TRANSPARENT PROXY   •   ROOT ENGINE", 11f, muted))
-        body.addView(hero, LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = dp(12)
-        })
-        if (statusText.startsWith("Connected")) {
-            addButton("Disconnect") {
-                confirm("Disconnect proxy?", "The installed core will remove its active network rules.") {
+        val badge = label(when {
+            connected -> "●  ENGINE CONNECTED"
+            disconnected -> "○  READY TO CONNECT"
+            coreMissing -> "○  INITIAL SETUP REQUIRED"
+            else -> "◌  CHECKING ENGINE"
+        }, 12f, if (connected) Color.rgb(96, 239, 184) else Color.rgb(156, 214, 252), true).apply {
+            gravity = Gravity.CENTER
+        }
+        hero.addView(badge)
+        hero.addView(largePowerButton(connected, ready) {
+            if (connected) {
+                confirm("Disconnect ALSAYED?", "This stops the proxy and removes the core's active routing rules.") {
                     runRoot("sh '$base/tool.sh' stop", "Disconnect", after = { refreshStatus() })
                 }
-            }
-        } else if (statusText == "Disconnected") {
-            addButton("Connect") {
-                confirm("Connect proxy?", "The installed core will apply its transparent proxy rules.") {
+            } else {
+                confirm("Connect ALSAYED?", "This starts the installed TPROXY core and changes network routing.") {
                     runRoot("sh '$base/tool.sh' start", "Connect", after = { refreshStatus() })
                 }
             }
-        } else {
-            body.addView(label("Refresh status before changing the connection.", 13f, muted))
+        }, LinearLayout.LayoutParams(dp(170), dp(170)).apply {
+            gravity = Gravity.CENTER
+            topMargin = dp(16)
+            bottomMargin = dp(14)
+        })
+        hero.addView(label(when {
+            connected -> "Proxy engine is running"
+            disconnected -> "Tap to establish your connection"
+            coreMissing -> "Install the core to get started"
+            else -> statusText
+        }, 16f, ink, true).apply { gravity = Gravity.CENTER })
+        hero.addView(label(
+            if (publicIp == "Not tested") "Check diagnostics to see your public IP" else publicIp,
+            if (publicIp == "Not tested") 12f else 23f, if (publicIp == "Not tested") muted else ink,
+            publicIp != "Not tested"
+        ).apply { gravity = Gravity.CENTER })
+        if (country != "Not tested") {
+            hero.addView(label("EXIT LOCATION  •  " + country, 11f, muted).apply {
+                gravity = Gravity.CENTER
+            })
         }
-        addButton("Refresh status") { refreshStatus() }
+        body.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
-        addSection("First-time setup", "Install the ARM64 core directly from this APK — no aShell required.")
-        addButton("Install / update core from APK") {
-            confirm("Install ALSAYED core?", "Root required. Disconnect existing proxy first. Downloads may require GitHub access. Only Android 15+ ARM64 is supported.") {
-                installBundledCore()
-            }
-        }
-        addButton("Add SOCKS5 / Manage profiles") { startActivity(Intent(this, ProfileActivity::class.java)) }
-        addButton("Manage App Routing") { startActivity(Intent(this, RoutingActivity::class.java)) }
-        addButton("Import a verified installer file") { chooseInstaller() }
-        body.addView(label("Includes the verified 4.2.3 Final ARM64 v4 installer. sing-box and curl are downloaded securely by the installer as needed.", 12f, muted))
-        addSection("Connection diagnostics", "Run a manual test; results describe the engine's outbound traffic.")
-        val tests = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val tcpTile = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(surface)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            addView(label("TCP", 12f, muted))
-            addView(label(tcp, 18f, if (tcp == "PASS") Color.rgb(71, 217, 155) else ink, true))
-        }
-        val udpTile = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(surface)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            addView(label("UDP / STUN", 12f, muted))
-            addView(label(udp, 18f, if (udp == "PASS") Color.rgb(71, 217, 155) else ink, true))
-        }
-        tests.addView(tcpTile, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        tests.addView(udpTile, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
-        body.addView(tests, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        infoCard("PUBLIC EXIT IP  •  " + country, publicIp, true)
-        infoCard("DNS / IPv6 leaks", "Not independently verified")
-        addButton("Run diagnostics") {
+        val metrics = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        metrics.addView(metricTile("TCP CONNECTION", tcp, tcp == "PASS"),
+            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        metrics.addView(metricTile("UDP / STUN", udp, udp == "PASS"),
+            LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+        body.addView(metrics)
+        body.addView(label("Engine tests only • DNS and IPv6 leak safety not verified.", 11f, muted))
+        addButton("↻   Refresh status") { refreshStatus() }
+        addButton("◉   Run connection diagnostics") {
             runRoot("sh '$base/tool.sh' check", "Diagnostics", 120, showDialog = false) { result ->
                 lastReport = result
-                tcp = when {
+                val ok = result.startsWith("Exit: 0")
+                tcp = if (!ok) "ERROR" else when {
                     result.contains("TCP: PASS") -> "PASS"
                     result.contains("TCP: FAIL") -> "FAIL"
-                    else -> "Unknown"
+                    else -> "UNKNOWN"
                 }
-                udp = when {
+                udp = if (!ok) "ERROR" else when {
                     result.contains("UDP: PASS") -> "PASS"
                     result.contains("UDP: FAIL") -> "FAIL"
-                    else -> "Unknown"
+                    else -> "UNKNOWN"
                 }
-                publicIp = Regex("(?m)^ip=([^\\r\\n]+)").find(result)?.groupValues?.get(1) ?: "Unknown"
-                country = Regex("(?m)^loc=([^\\r\\n]+)").find(result)?.groupValues?.get(1) ?: "Unknown"
+                publicIp = if (!ok) "Unavailable" else
+                    Regex("(?m)^ip=([^\\r\\n]+)").find(result)?.groupValues?.get(1) ?: "Unavailable"
+                country = if (!ok) "Unknown" else
+                    Regex("(?m)^loc=([^\\r\\n]+)").find(result)?.groupValues?.get(1) ?: "Unknown"
                 if (selected == 0) render()
             }
         }
-        if (lastReport.isNotEmpty()) {
-            addButton("View detailed report") {
-                AlertDialog.Builder(this).setTitle("Diagnostics")
-                    .setMessage(lastReport.take(12000))
-                    .setPositiveButton("Close", null).show()
+
+        val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val profilesButton = action("◫   Profiles") {
+            startActivity(Intent(this, ProfileActivity::class.java))
+        }
+        val appsButton = action("▦   App Routing") {
+            startActivity(Intent(this, RoutingActivity::class.java))
+        }
+        quick.addView(profilesButton, LinearLayout.LayoutParams(0, dp(56), 1f).apply {
+            rightMargin = dp(6)
+        })
+        quick.addView(appsButton, LinearLayout.LayoutParams(0, dp(56), 1f).apply {
+            leftMargin = dp(6)
+        })
+        body.addView(quick, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(11) })
+
+        if (coreMissing) {
+            addSection("FIRST-TIME SETUP", "No aShell required on a compatible rooted phone.")
+            addButton("Install ALSAYED core from APK") {
+                confirm("Install ALSAYED core?", "Requires Android 15+ ARM64, Root and a working download connection. Installation modifies your system network configuration.") {
+                    installBundledCore()
+                }
             }
         }
-        body.addView(label("TCP/UDP PASS does not verify DNS leaks, IPv6 leaks or kill-switch behavior.", 13f, muted))
-        body.addView(label("The APK can install the core, then manage SOCKS5 profiles using Root. Verify independent DNS and IPv6 leak tests.", 13f, muted))
+        if (lastReport.isNotEmpty()) {
+            addButton("View technical diagnostics") {
+                AlertDialog.Builder(this).setTitle("Diagnostics report")
+                    .setMessage(lastReport.take(12000)).setPositiveButton("Close", null).show()
+            }
+        }
+    }
+
+    private fun settings() {
+        addSection("SETTINGS", "Configure your installed ALSAYED system.")
+        addButton("Install / update core from APK") {
+            confirm("Install ALSAYED core?", "Disconnect first. This modifies files in /data/adb/alsayed-proxy and may download required binaries.") {
+                installBundledCore()
+            }
+        }
+        addButton("Import verified installer file") { chooseInstaller() }
+        addSection("Hotspot sharing", "Change the mode only while disconnected.")
+        addButton("Read hotspot mode") {
+            runRoot("cat '$base/hotspot-mode' 2>/dev/null || echo direct", "Hotspot mode")
+        }
+        addButton("Use Direct hotspot") {
+            confirm("Change hotspot mode?", "Requires a disconnected connection and restart to apply.") {
+                runRoot("printf 'direct\\n' | sh '$base/tool.sh' hotspot-save", "Hotspot Direct")
+            }
+        }
+        addButton("Use Proxy hotspot") {
+            confirm("Change hotspot mode?", "Hotspot proxying depends on device interfaces and disabled hardware offload.") {
+                runRoot("printf 'proxy\\n' | sh '$base/tool.sh' hotspot-save", "Hotspot Proxy")
+            }
+        }
+        addSection("Advanced diagnostics", "Technical output may reveal network metadata.")
+        addButton("View engine logs") {
+            runRoot(
+                "B='$base'; for f in \"\$B/logs/sing-box.log\" \"\$B/sing-box.log\"; do " +
+                "if [ -f \"\$f\" ]; then tail -n 50 \"\$f\"; exit 0; fi; done; echo 'No log found'",
+                "Engine logs"
+            )
+        }
+        body.addView(label("ARM64 • Android 15+ • Root / TPROXY. No VPNService. DNS, IPv6 and kill-switch end-to-end verification is still required.", 12f, muted))
     }
 
     private fun installBundledCore() {
