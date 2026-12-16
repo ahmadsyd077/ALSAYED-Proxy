@@ -5,6 +5,8 @@ import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,16 +18,19 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private val base = "/data/adb/alsayed-proxy"
-    private val background = Color.rgb(16, 24, 39)
-    private val surface = Color.rgb(24, 37, 57)
+    private val installerSha256 = "1686acc6ed2b407a0f229096a7b25c46fd063d0493845067b49ee3d87d630522"
+    private val installerRequest = 4211
+    private val background = Color.rgb(9, 17, 30)
+    private val surface = Color.rgb(19, 33, 53)
     private val ink = Color.rgb(233, 241, 251)
     private val muted = Color.rgb(155, 173, 198)
-    private val accent = Color.rgb(96, 165, 250)
+    private val accent = Color.rgb(67, 184, 249)
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var body: LinearLayout
     private lateinit var output: TextView
@@ -98,10 +103,10 @@ class MainActivity : Activity() {
 
     private fun render() {
         root.removeAllViews()
-        root.addView(label("ALSAYED PROXY", 23f, accent, true).apply {
+        root.addView(label("◈  ALSAYED", 25f, accent, true).apply {
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-1, dp(56)))
-        root.addView(label("ARM64  •  Root  •  TPROXY", 12f, muted).apply {
+        root.addView(label("PROXY MANAGER     •     ARM64", 11f, muted).apply {
             gravity = Gravity.CENTER
         })
         val nav = LinearLayout(this).apply {
@@ -173,6 +178,10 @@ class MainActivity : Activity() {
             body.addView(label("Refresh status before changing the connection.", 13f, muted))
         }
         addButton("Refresh status") { refreshStatus() }
+
+        addSection("First-time setup", "Set up the core on another rooted ARM64 phone, without aShell.")
+        addButton("Install / update ALSAYED core") { chooseInstaller() }
+        body.addView(label("Choose the trusted 4.2.3 Final ARM64 v4 script. The app verifies its SHA256 before asking for Root. The installer may download binaries from GitHub.", 12f, muted))
         addSection("Connection diagnostics", "Run a manual test; results describe the engine's outbound traffic.")
         infoCard("TCP", tcp)
         infoCard("UDP / STUN", udp)
@@ -206,6 +215,76 @@ class MainActivity : Activity() {
         }
         body.addView(label("TCP/UDP PASS does not verify DNS leaks, IPv6 leaks or kill-switch behavior.", 13f, muted))
         body.addView(label("This APK controls an existing ALSAYED installation; it does not install sing-box or store credentials.", 13f, muted))
+    }
+
+    private fun chooseInstaller() {
+        if (busy) return
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(intent, installerRequest)
+    }
+
+    @Deprecated("Compatibility with old activity APIs")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != installerRequest || resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: return
+        busy = true
+        output.text = "Verifying installer..."
+        thread {
+            val result = try {
+                val file = java.io.File(filesDir, "alsayed-installer-verified.sh")
+                val digest = MessageDigest.getInstance("SHA-256")
+                var size = 0L
+                contentResolver.openInputStream(uri).use { source ->
+                    requireNotNull(source) { "Cannot open selected file" }
+                    file.outputStream().use { destination ->
+                        val buffer = ByteArray(16384)
+                        while (true) {
+                            val read = source.read(buffer)
+                            if (read < 0) break
+                            size += read
+                            require(size <= 300000L) { "Installer too large" }
+                            digest.update(buffer, 0, read)
+                            destination.write(buffer, 0, read)
+                        }
+                    }
+                }
+                val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                if (hash != installerSha256) {
+                    file.delete()
+                    "Rejected: installer checksum mismatch. Select ALSAYED Final ARM64 v4."
+                } else {
+                    val path = file.absolutePath
+                    handler.post {
+                        busy = false
+                        confirm("Install verified ALSAYED core?", "Installer SHA256 verified. Root required. Stop proxy before installation. External binaries may download from GitHub.") {
+                            runRoot(
+                                "F='" + path + "'; " +
+                                "[ ! -e '$base/active' ] && [ ! -e '$base/transition' ] || { echo 'Disconnect first'; exit 2; }; " +
+                                "sh -n \"\$F\" && sh \"\$F\"",
+                                "Install core",
+                                480,
+                                after = { refreshStatus() }
+                            )
+                        }
+                    }
+                    "Verified"
+                }
+            } catch (e: Exception) {
+                "Cannot read installer: " + (e.message ?: "unknown error")
+            }
+            handler.post {
+                if (result != "Verified") {
+                    busy = false
+                    output.text = result
+                    AlertDialog.Builder(this).setTitle("Installer verification")
+                        .setMessage(result).setPositiveButton("OK", null).show()
+                }
+            }
+        }
     }
 
     private fun refreshStatus() {
