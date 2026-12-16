@@ -23,11 +23,11 @@ import kotlin.concurrent.thread
 
 class RoutingActivity : Activity() {
     private val base = "/data/adb/alsayed-proxy"
-    private val bg = Color.rgb(9, 17, 30)
-    private val panel = Color.rgb(19, 33, 53)
-    private val white = Color.rgb(235, 243, 253)
-    private val subdued = Color.rgb(163, 177, 197)
-    private val highlight = Color.rgb(67, 184, 249)
+    private val bg = Design.background
+    private val panel = Design.panel
+    private val white = Design.text
+    private val subdued = Design.secondary
+    private val highlight = Design.blue
     private data class AppItem(val user: String, val pkg: String, val title: String)
     private var apps = emptyList<AppItem>()
     private val exclude = mutableSetOf<String>()
@@ -56,13 +56,12 @@ class RoutingActivity : Activity() {
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
 
-    private fun button(title: String, click: () -> Unit) = Button(this).apply {
-        text = title
-        isAllCaps = false
-        setTextColor(white)
-        background = background(panel)
-        setOnClickListener { if (!busy) click() }
-    }
+    private fun button(title: String, click: () -> Unit) =
+        Design.action(this, title, when {
+            title.contains("Save", true) -> "check"
+            title.contains("Refresh", true) -> "refresh"
+            else -> "apps"
+        }) { if (!busy) click() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,8 +73,8 @@ class RoutingActivity : Activity() {
         scroll.addView(page)
         setContentView(scroll)
 
-        page.addView(text("APP ROUTING", 24f, highlight, true))
-        page.addView(text("Select which apps use the proxy • third-party apps across Android users", 12f, subdued))
+        page.addView(Design.title(this, "App routing", "Control how your applications use the proxy"))
+        
         val modes = listOf(
             "All apps" to "all",
             "Exclude selected" to "exclude",
@@ -92,14 +91,18 @@ class RoutingActivity : Activity() {
             }
             modeChoice.addView(radio)
         }
-        page.addView(modeChoice)
+        modeChoice.background = Design.shape(this, panel, 20)
+        modeChoice.setPadding(dp(14), dp(10), dp(14), dp(10))
+        page.addView(modeChoice, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         query = EditText(this).apply {
             hint = "Search app or package..."
             setSingleLine(true)
             setTextColor(white)
             setHintTextColor(subdued)
         }
-        page.addView(query)
+        query.background = Design.shape(this, Design.raised, 16)
+        query.setPadding(dp(17), dp(13), dp(17), dp(13))
+        page.addView(query, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
         counter = text("Reading applications...", 12f, subdued)
         page.addView(counter)
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -172,7 +175,7 @@ class RoutingActivity : Activity() {
                 }
             }
             line.addView(toggle)
-            line.background = background(panel)
+            line.background = Design.ripple(this, Design.raised, 16)
             line.setOnClickListener { toggle.isChecked = !toggle.isChecked }
             rows.addView(line, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
