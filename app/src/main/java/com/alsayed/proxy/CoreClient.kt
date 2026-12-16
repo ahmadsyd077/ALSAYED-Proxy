@@ -1,0 +1,124 @@
+package com.alsayed.proxy
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+data class ProxyEntry(val id: String, val name: String, val endpoint: String)
+data class CoreReply(val ok: Boolean, val output: String)
+
+class CoreClient(private val context: Context) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val base = "/data/adb/alsayed-proxy"
+    private val installerDigest = "1686acc6ed2b407a0f229096a7b25c46fd063d0493845067b49ee3d87d630522"
+
+    fun execute(command: String, stdin: String? = null, seconds: Long = 90, callback: (CoreReply) -> Unit) {
+        thread {
+            val result = try {
+                val process = ProcessBuilder("su", "-c", command)
+                    .redirectErrorStream(true).start()
+                process.outputStream.use {
+                    if (stdin != null) it.write(stdin.toByteArray(Charsets.UTF_8))
+                    it.flush()
+                }
+                val capture = StringBuilder()
+                val reading = thread {
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            synchronized(capture) {
+                                if (capture.length < 24000) capture.append(line.take(650)).append('\n')
+                            }
+                        }
+                    }
+                }
+                val done = process.waitFor(seconds, TimeUnit.SECONDS)
+                if (!done) process.destroyForcibly()
+                reading.join(1500)
+                val output = synchronized(capture) { capture.toString() }
+                CoreReply(done && process.exitValue() == 0,
+                    if (!done) "Command timed out.\n" + output else output)
+            } catch (e: Exception) {
+                CoreReply(false, "Root command failed: " + (e.message ?: "Unknown error"))
+            }
+            handler.post { callback(result) }
+        }
+    }
+
+    fun status(done: (CoreReply) -> Unit) {
+        val command = "B='$base'; " +
+            "if [ ! -f \"\$B/tool.sh\" ]; then echo CORE_MISSING; exit 3; fi; " +
+            "if [ -f \"\$B/active\" ]; then echo ACTIVE; else echo INACTIVE; fi; " +
+            "if [ -f \"\$B/transition\" ]; then echo TRANSITION; fi; " +
+            "if [ -f \"\$B/pid\" ]; then p=\$(cat \"\$B/pid\"); " +
+            "case \"\$p\" in ''|*[!0-9]*) echo PID_INVALID;; " +
+            "*) if kill -0 \"\$p\" 2>/dev/null; then echo ENGINE_RUNNING; else echo ENGINE_STOPPED; fi;; esac; " +
+            "else echo ENGINE_STOPPED; fi; " +
+            "cat \"\$B/server\" 2>/dev/null | head -c 150"
+        execute(command, callback = done)
+    }
+
+    fun action(verb: String, done: (CoreReply) -> Unit) {
+        require(verb in listOf("start", "stop", "check"))
+        execute("sh '$base/tool.sh' " + verb, seconds = if (verb == "check") 120 else 90, callback = done)
+    }
+
+    private fun bridgePath(): String {
+        val file = File(context.filesDir, "profile-bridge-v2.sh")
+        context.assets.open("profile-bridge.sh").use { source ->
+            file.outputStream().use { target -> source.copyTo(target) }
+        }
+        return file.absolutePath
+    }
+
+    fun profile(verb: String, id: String = "", payload: String? = null, done: (CoreReply) -> Unit) {
+        if (verb !in listOf("list", "save", "connect", "delete", "test", "duplicate") ||
+            (id.isNotEmpty() && !id.matches(Regex("[0-9a-f]{24}")))) {
+            done(CoreReply(false, "Invalid profile request"))
+            return
+        }
+        val path = try { bridgePath() } catch (e: Exception) {
+            done(CoreReply(false, "Cannot load profile manager"))
+            return
+        }
+        execute("sh '" + path + "' " + verb + if (id.isEmpty()) "" else " " + id,
+            stdin = payload, seconds = if (verb == "connect") 150 else 45, callback = done)
+    }
+
+    fun install(done: (CoreReply) -> Unit) {
+        thread {
+            val prepared = try {
+                val file = File(context.filesDir, "alsayed-core-verified.sh")
+                val digest = MessageDigest.getInstance("SHA-256")
+                context.assets.open("alsayed-install-v4.2.3-arm64.sh").use { src ->
+                    file.outputStream().use { dst ->
+                        val buffer = ByteArray(16384)
+                        while (true) {
+                            val read = src.read(buffer)
+                            if (read < 0) break
+                            digest.update(buffer, 0, read)
+                            dst.write(buffer, 0, read)
+                        }
+                    }
+                }
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (actual != installerDigest) {
+                    file.delete()
+                    null
+                } else file.absolutePath
+            } catch (_: Exception) { null }
+            if (prepared == null) {
+                handler.post { done(CoreReply(false, "Installer verification failed; setup blocked.")) }
+            } else {
+                val command = "F='" + prepared + "'; " +
+                    "[ ! -e '$base/active' ] && [ ! -e '$base/transition' ] || " +
+                    "{ echo 'Disconnect first'; exit 2; }; " +
+                    "sh -n \"\$F\" && sh \"\$F\""
+                execute(command, seconds = 480, callback = done)
+            }
+        }
+    }
+}
