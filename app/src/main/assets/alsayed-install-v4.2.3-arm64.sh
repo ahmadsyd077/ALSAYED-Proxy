@@ -5,7 +5,7 @@ export PATH=/data/adb/ksu/bin:/system/bin:/system/xbin
 B=/data/adb/alsayed-proxy
 BB=$B/bin/busybox
 [ "$(id -u)" = 0 ] || { echo 'Root required'; exit 1; }
-# ALSAYED Proxy Manager v4.2.3 FINAL ARM64 v4
+# ALSAYED Proxy Manager v4.2.3 FINAL ARM64 v5 (DNS fallback hotfix)
 # Reuse an existing project directory instead of refusing installation.
 # Keep existing user data; replace only installer-managed files below.
 mkdir -p -m 700 "$B"
@@ -159,8 +159,33 @@ for h in $hosts; do
    esac
   fi
   echo "Resolving $h..." >&2
-  ip=$("$BB" timeout 15 "$BB" nslookup "$h" 2>/dev/null | awk '/^Name:/{f=1;next} f && /^Address/ {for(j=1;j<=NF;j++){v=$j;if(v !~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/)continue;n=split(v,a,".");ok=(n==4);for(i=1;i<=4;i++)if(a[i]>255)ok=0;if(ok){print v;exit}}}')
-  if [ -n "$ip" ]; then printf '%s %s\n' "$now" "$ip" > "$f.$$" && mv -f "$f.$$" "$f"; else rm -f "$f"; fi
+  # Android 16 may expose a fake-IP DNS responder or block regular DNS for root.
+  # Query Android's resolver first, then trusted recursive resolvers, then DoH.
+  ip=
+  for dns in system 1.1.1.1 8.8.8.8; do
+   if [ "$dns" = system ]; then
+    answer=$("$BB" timeout 6 "$BB" nslookup "$h" 2>/dev/null) || answer=
+   else
+    answer=$("$BB" timeout 6 "$BB" nslookup "$h" "$dns" 2>/dev/null) || answer=
+   fi
+   ip=$(printf '%s\n' "$answer" | awk '/^Name:/{f=1;next} f && /^Address/ {for(j=1;j<=NF;j++){v=$j;if(v !~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/)continue;n=split(v,a,".");ok=(n==4);for(i=1;i<=4;i++)if(a[i]>255)ok=0;if(ok){print v;exit}}}')
+   [ -z "$ip" ] || break
+  done
+  if [ -z "$ip" ]; then
+   echo "DNS lookup for $h failed; trying HTTPS DNS via fixed resolver IP..." >&2
+   for resolver in 1.1.1.1 1.0.0.1; do
+    response=$("$REAL" -q --noproxy '*' --resolve "cloudflare-dns.com:443:$resolver" -fsS --connect-timeout 5 --max-time 10 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$h&type=A" 2>/dev/null) || response=
+    ip=$(printf '%s' "$response" | tr ',' '\n' | grep -oE '"data"[[:space:]]*:[[:space:]]*"[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+"' | head -n 1 | sed -E 's/.*"([0-9.]+)"/\1/')
+    case "$ip" in ''|*[!0-9.]*) ip=;; esac
+    [ -z "$ip" ] || break
+   done
+  fi
+  if [ -n "$ip" ]; then
+   printf '%s %s\n' "$now" "$ip" > "$f.$$" && mv -f "$f.$$" "$f"
+  else
+   rm -f "$f"
+   echo "ERROR: DNS unavailable for $h (system resolver, public DNS and DoH all failed)." >&2
+  fi
  ) &
 done
 wait

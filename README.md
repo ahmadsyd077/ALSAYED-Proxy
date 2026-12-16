@@ -26,3 +26,6 @@ Android 15 or newer; ARM64-v8a; KernelSU, Magisk or APatch Root with TPROXY/netf
 GitHub → Actions → Build ALSAYED APK → latest successful run → Artifacts.
 
 The CI workflow rejects a bundled installer whose SHA256 differs from the reviewed v4 script.
+
+## Android 16 DNS repair (v5)
+The embedded installer includes fallback to system DNS, explicit recursive DNS, and verified TLS DNS-over-HTTPS with resolver IP pinning. It does not disable TLS verification or change the existing TPROXY rules. Initial setup still needs access to GitHub and Cloudflare DNS; end-to-end validation on a new phone remains necessary.
