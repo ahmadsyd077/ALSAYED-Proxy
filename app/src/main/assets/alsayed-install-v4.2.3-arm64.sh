@@ -5,7 +5,7 @@ export PATH=/data/adb/ksu/bin:/system/bin:/system/xbin
 B=/data/adb/alsayed-proxy
 BB=$B/bin/busybox
 [ "$(id -u)" = 0 ] || { echo 'Root required'; exit 1; }
-# ALSAYED Proxy Manager v4.2.3 FINAL ARM64 v5 (DNS fallback hotfix)
+# ALSAYED Proxy Manager v4.2.3 FINAL ARM64 v7 (sequential DNS + connection timeout fixes)
 # Reuse an existing project directory instead of refusing installation.
 # Keep existing user data; replace only installer-managed files below.
 mkdir -p -m 700 "$B"
@@ -132,7 +132,8 @@ B=/data/adb/alsayed-proxy
 REAL=$B/bin/curl.real
 BB=$B/bin/busybox
 [ -x "$BB" ] || exec "$REAL" "$@"
-# Resolve HTTPS request hosts via Android-compatible BusyBox; include known GitHub redirects.
+# v6: invoke nslookup directly, sequentially. Do not wrap it with BusyBox timeout.
+# Keep Fake-IP DNS answers when returned by the active network; TLS stays enabled.
 hosts=
 for arg in "$@"; do
  case "$arg" in
@@ -140,61 +141,44 @@ for arg in "$@"; do
   case "$h" in ''|*[!a-zA-Z0-9.-]*|localhost|127.*) continue;; esac
   case "$h" in *[!0-9.]*) ;; *) continue;; esac
   hosts="$hosts $h"
-  case "$h" in github.com|api.github.com) hosts="$hosts github.com api.github.com release-assets.githubusercontent.com objects.githubusercontent.com";; esac;;
+  case "$h" in github.com) hosts="$hosts release-assets.githubusercontent.com objects.githubusercontent.com";; esac;;
  esac
 done
-# Resolve in parallel; short-lived cache scoped to this installation.
-cache=$B/dns-cache
-mkdir -p "$cache" || exit 1
+parse_ip(){
+ awk '/^Name:/{f=1;next} f && /^Address/ {for(j=1;j<=NF;j++){v=$j;if(v !~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/)continue;n=split(v,a,".");ok=(n==4);for(i=1;i<=4;i++)if(a[i]>255)ok=0;if(ok){print v;exit}}}'
+}
 seen=' '
 for h in $hosts; do
  case "$seen" in *" $h "*) continue;; esac
  seen="$seen$h "
- (
-  f=$cache/$h
-  now=$(date +%s)
-  if [ -r "$f" ] && read -r stamp ip < "$f"; then
-   case "$stamp" in ''|*[!0-9]*|0*) ;; *)
-    if [ "${#stamp}" -le 10 ] && [ "$((now-stamp))" -lt 60 ] && [ "$((now-stamp))" -ge 0 ] && [ -n "$ip" ]; then exit 0; fi;;
-   esac
+ ip=
+ for dns in 1.1.1.1 8.8.8.8 system; do
+  echo "Resolving $h via $dns (direct nslookup)..." >&2
+  if [ "$dns" = system ]; then
+   answer=$("$BB" nslookup "$h" 2>/dev/null) || answer=
+  else
+   answer=$("$BB" nslookup "$h" "$dns" 2>/dev/null) || answer=
   fi
-  echo "Resolving $h..." >&2
-  # Android 16 may expose a fake-IP DNS responder or block regular DNS for root.
-  # Query Android's resolver first, then trusted recursive resolvers, then DoH.
-  ip=
-  for dns in system 1.1.1.1 8.8.8.8; do
-   if [ "$dns" = system ]; then
-    answer=$("$BB" timeout 6 "$BB" nslookup "$h" 2>/dev/null) || answer=
-   else
-    answer=$("$BB" timeout 6 "$BB" nslookup "$h" "$dns" 2>/dev/null) || answer=
-   fi
-   ip=$(printf '%s\n' "$answer" | awk '/^Name:/{f=1;next} f && /^Address/ {for(j=1;j<=NF;j++){v=$j;if(v !~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/)continue;n=split(v,a,".");ok=(n==4);for(i=1;i<=4;i++)if(a[i]>255)ok=0;if(ok){print v;exit}}}')
+  ip=$(printf '%s\n' "$answer" | parse_ip)
+  [ -z "$ip" ] || break
+ done
+ if [ -z "$ip" ]; then
+  echo "Trying HTTPS DNS for $h..." >&2
+  for resolver in 1.1.1.1 1.0.0.1; do
+   response=$("$REAL" -q --noproxy '*' --resolve "cloudflare-dns.com:443:$resolver" -fsS --connect-timeout 15 --max-time 25 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$h&type=A" 2>/dev/null) || response=
+   ip=$(printf '%s' "$response" | tr ',' '\n' | grep -oE '"data"[[:space:]]*:[[:space:]]*"[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+"' | head -n 1 | sed -E 's/.*"([0-9.]+)"/\1/')
+   case "$ip" in ''|*[!0-9.]*) ip=;; esac
    [ -z "$ip" ] || break
   done
-  if [ -z "$ip" ]; then
-   echo "DNS lookup for $h failed; trying HTTPS DNS via fixed resolver IP..." >&2
-   for resolver in 1.1.1.1 1.0.0.1; do
-    response=$("$REAL" -q --noproxy '*' --resolve "cloudflare-dns.com:443:$resolver" -fsS --connect-timeout 5 --max-time 10 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$h&type=A" 2>/dev/null) || response=
-    ip=$(printf '%s' "$response" | tr ',' '\n' | grep -oE '"data"[[:space:]]*:[[:space:]]*"[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+"' | head -n 1 | sed -E 's/.*"([0-9.]+)"/\1/')
-    case "$ip" in ''|*[!0-9.]*) ip=;; esac
-    [ -z "$ip" ] || break
-   done
-  fi
-  if [ -n "$ip" ]; then
-   printf '%s %s\n' "$now" "$ip" > "$f.$$" && mv -f "$f.$$" "$f"
-  else
-   rm -f "$f"
-   echo "ERROR: DNS unavailable for $h (system resolver, public DNS and DoH all failed)." >&2
-  fi
- ) &
-done
-wait
-for h in $seen; do
- if [ -r "$cache/$h" ] && read -r stamp ip < "$cache/$h"; then
-  [ -z "$ip" ] || set -- --resolve "$h:443:$ip" "$@"
+ fi
+ if [ -n "$ip" ]; then
+  echo "Resolved $h -> $ip" >&2
+  set -- --resolve "$h:443:$ip" "$@"
+ else
+  echo "No IPv4 answer for $h; native curl resolver will be tried." >&2
  fi
 done
-exec "$REAL" "$@"
+exec "$REAL" -q "$@"
 ASPT_CURL
 chmod 700 "$B/bin/curl.new"
 mv -f "$B/bin/curl.new" "$B/bin/curl"
@@ -321,7 +305,7 @@ ASPT_ONLINE
 chmod 700 "$B/app-online.sh"
 cat > "$B/tool.sh" <<'ASPT_PAYLOAD_0'
 #!/system/bin/sh
-# Alsayed Proxy Tool v4.2.3 FINAL ARM64 v4
+# Alsayed Proxy Tool v4.2.3 FINAL ARM64 v7
 BASE=/data/adb/alsayed-proxy
 export PATH="$BASE/bin:/data/adb/ksu/bin:/system/bin:/system/xbin"
 BIN=$BASE/sing-box
@@ -562,7 +546,7 @@ change(){
 JSON
 
  if [ "${TEST_ONLY:-0}" = 2 ]; then
- if "$BIN" check -c "$CFG.new" && timeout 8 "$BIN" -c "$CFG.new" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace; then
+ if "$BIN" check -c "$CFG.new" && timeout 30 "$BIN" -c "$CFG.new" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace; then
   printf '%s:%s\n' "$host" "$port" > "$CFG.new.server" || return 1
   return 0
  fi
@@ -779,7 +763,7 @@ start(){
  [ -f "$CFG" ] || change || return 1
 
  "$BIN" check -c "$CFG" || return 1
- [ "${PRECHECKED:-0}" = 1 ] || timeout 8 "$BIN" -c "$CFG" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace || return 1
+ [ "${PRECHECKED:-0}" = 1 ] || timeout 30 "$BIN" -c "$CFG" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace || return 1
 
  [ -z "$(ip -4 route show table "$TABLE" 2>/dev/null)" ] || {
  err 'Routing table occupied'
@@ -1205,7 +1189,7 @@ case "$QUERY_STRING" in
   case "$host" in ''|*[!0-9.]*) echo EXIT_CODE=1; exit 0;; esac
   case "$port" in ''|*[!0-9]*) echo EXIT_CODE=1; exit 0;; esac
   [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || { echo EXIT_CODE=1; exit 0; }
-  elapsed=$({ printf 'proxy = "socks5h://%s:%s"\n' "$host" "$port"; if [ -n "$user" ]; then printf 'proxy-user = "%s:%s"\n' "$user" "$pass"; fi; } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 3 --max-time 5 -fsS -o /dev/null -w '%{time_connect}' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo EXIT_CODE=1; exit 0; }
+  elapsed=$({ printf 'proxy = "socks5h://%s:%s"\n' "$host" "$port"; if [ -n "$user" ]; then printf 'proxy-user = "%s:%s"\n' "$user" "$pass"; fi; } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 15 --max-time 30 -fsS -o /dev/null -w '%{time_connect}' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo EXIT_CODE=1; exit 0; }
   printf '%s\n' "$elapsed" | "$bb" awk '/^[0-9]+[.][0-9]+$/ {printf "LATENCY_MS=%.0f\nEXIT_CODE=0\n", $1*1000; ok=1} END{if(!ok)print "EXIT_CODE=1"}'
   ;;
  profile-connect|profile-test)
@@ -2739,6 +2723,10 @@ INSTALL_COMMITTED=1
 trap - EXIT
 printf '\nInstallation completed. Web server created/verified.\n'
 URL="http://127.0.0.1:8787/#$(cat "$B/web.token")"
+if [ "${ALSAYED_NO_BROWSER:-0}" = 1 ]; then
+ echo "Core installed; automatic browser launch skipped."
+ exit 0
+fi
 printf 'Private URL: %s\n' "$URL"
 # Launch Chrome for the current Android user, falling back to the default browser.
 if /system/bin/am start --user current -a android.intent.action.VIEW -d "$URL" -p com.android.chrome >/dev/null 2>&1; then

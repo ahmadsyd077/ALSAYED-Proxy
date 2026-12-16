@@ -28,7 +28,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - name: Verify bundled core installer
         run: |
-          echo "eb90ef8ab27f1ac54f5d8230169cb34739057a2a136a00e0f401ea2ca0d467af  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
+          echo "a71d8af7b8d632fec60c6a0a60a913e170c8c30c776e880a39cf295d55eb6036  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
+      - name: Validate core installer shell
+        run: sh -n app/src/main/assets/alsayed-install-v4.2.3-arm64.sh
       - name: Validate profile bridge shell
         run: |
           sh -n app/src/main/assets/profile-bridge.sh

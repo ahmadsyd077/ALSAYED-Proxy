@@ -75,7 +75,7 @@ case "${1:-}" in
   elapsed=$({
     printf 'proxy = "socks5h://%s:%s"\n' "$host" "$port"
     if [ -n "$user" ]; then printf 'proxy-user = "%s:%s"\n' "$user" "$pass"; fi
-  } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 3 --max-time 5 -fsS -o /dev/null -w '%{time_connect}' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo "TEST_FAILED"; exit 1; }
+  } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 15 --max-time 30 -fsS -o /dev/null -w '%{time_connect}' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo "TEST_FAILED"; exit 1; }
   printf '%s\n' "$elapsed" | awk '/^[0-9]+[.][0-9]+$/ {printf "LATENCY_MS=%.0f\n", $1*1000; ok=1} END{if(!ok)exit 1}';;
  connect)
   id=${2:-}

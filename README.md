@@ -29,3 +29,6 @@ The CI workflow rejects a bundled installer whose SHA256 differs from the review
 
 ## Android 16 DNS repair (v5)
 The embedded installer includes fallback to system DNS, explicit recursive DNS, and verified TLS DNS-over-HTTPS with resolver IP pinning. It does not disable TLS verification or change the existing TPROXY rules. Initial setup still needs access to GitHub and Cloudflare DNS; end-to-end validation on a new phone remains necessary.
+
+## Consolidated v7 / APK 0.4.2 release candidate
+The v6 sequential direct DNS resolver (verified by device installation) is retained. Web and native profile tests now allow 15 s connection and 30 s total; engine prechecks allow 30 s. Standalone script still opens its local web panel, while native installation skips launching the browser and omits the private panel token from its final output. Root, compatible Android 15+ ARM64 and initial binary download access remain required. Egypt end-to-end connection, clean APK setup, leak and kill-switch tests remain pending; this is a debug-signed release candidate.

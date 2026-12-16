@@ -27,7 +27,7 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private val base = "/data/adb/alsayed-proxy"
-    private val installerSha256 = "eb90ef8ab27f1ac54f5d8230169cb34739057a2a136a00e0f401ea2ca0d467af"
+    private val installerSha256 = "a71d8af7b8d632fec60c6a0a60a913e170c8c30c776e880a39cf295d55eb6036"
     private val installerRequest = 4211
     private val background = Design.background
     private val surface = Design.panel
@@ -426,9 +426,9 @@ class MainActivity : Activity() {
                         runRoot(
                             "F='" + path + "'; " +
                             "[ ! -e '$base/active' ] && [ ! -e '$base/transition' ] || { echo 'Disconnect first'; exit 2; }; " +
-                            "sh -n \"\$F\" && sh \"\$F\"",
+                            "sh -n \"\$F\" && ALSAYED_NO_BROWSER=1 sh \"\$F\"",
                             "Install core",
-                            480,
+                            900,
                             after = { refreshStatus() }
                         )
                     }
@@ -489,7 +489,7 @@ class MainActivity : Activity() {
                 val hash = digest.digest().joinToString("") { "%02x".format(it) }
                 if (hash != installerSha256) {
                     file.delete()
-                    "Rejected: installer checksum mismatch. Select ALSAYED Final ARM64 v4."
+                    "Rejected: installer checksum mismatch. Select ALSAYED Final ARM64 v7."
                 } else {
                     val path = file.absolutePath
                     handler.post {
@@ -498,9 +498,9 @@ class MainActivity : Activity() {
                             runRoot(
                                 "F='" + path + "'; " +
                                 "[ ! -e '$base/active' ] && [ ! -e '$base/transition' ] || { echo 'Disconnect first'; exit 2; }; " +
-                                "sh -n \"\$F\" && sh \"\$F\"",
+                                "sh -n \"\$F\" && ALSAYED_NO_BROWSER=1 sh \"\$F\"",
                                 "Install core",
-                                480,
+                                900,
                                 after = { refreshStatus() }
                             )
                         }

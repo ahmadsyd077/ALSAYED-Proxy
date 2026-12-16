@@ -14,7 +14,7 @@ data class CoreReply(val ok: Boolean, val output: String)
 class CoreClient(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val base = "/data/adb/alsayed-proxy"
-    private val installerDigest = "eb90ef8ab27f1ac54f5d8230169cb34739057a2a136a00e0f401ea2ca0d467af"
+    private val installerDigest = "a71d8af7b8d632fec60c6a0a60a913e170c8c30c776e880a39cf295d55eb6036"
 
     fun execute(command: String, stdin: String? = null, seconds: Long = 90, callback: (CoreReply) -> Unit) {
         thread {
@@ -129,8 +129,8 @@ class CoreClient(private val context: Context) {
                 val command = "F='" + prepared + "'; " +
                     "[ ! -e '$base/active' ] && [ ! -e '$base/transition' ] || " +
                     "{ echo 'Disconnect first'; exit 2; }; " +
-                    "sh -n \"\$F\" && sh \"\$F\""
-                execute(command, seconds = 480, callback = done)
+                    "sh -n \"\$F\" && ALSAYED_NO_BROWSER=1 sh \"\$F\""
+                execute(command, seconds = 900, callback = done)
             }
         }
     }
