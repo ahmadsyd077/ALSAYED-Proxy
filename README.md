@@ -32,3 +32,6 @@ The embedded installer includes fallback to system DNS, explicit recursive DNS, 
 
 ## Consolidated v7 / APK 0.4.2 release candidate
 The v6 sequential direct DNS resolver (verified by device installation) is retained. Web and native profile tests now allow 15 s connection and 30 s total; engine prechecks allow 30 s. Standalone script still opens its local web panel, while native installation skips launching the browser and omits the private panel token from its final output. Root, compatible Android 15+ ARM64 and initial binary download access remain required. Egypt end-to-end connection, clean APK setup, leak and kill-switch tests remain pending; this is a debug-signed release candidate.
+
+## 0.4.3 — embedded local Web panel
+Home and Settings now offer Open Web panel. The private panel is started via launch.sh url and loaded in an internal WebView, without launching Chrome. HTTP is enabled only for 127.0.0.1; the main page is restricted to port 8787 and the original panel paths. Existing independent HTTPS test links can open externally only after confirmation. No JavaScript-to-root bridge is added. The bundled v7 installer and its digest are unchanged. The native screen refreshes state after returning from the web panel. Device testing remains required.

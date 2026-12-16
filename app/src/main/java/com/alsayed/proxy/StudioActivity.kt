@@ -96,6 +96,7 @@ class StudioActivity : ComponentActivity() {
     private var dialog by mutableStateOf("")
     private var confirm by mutableStateOf<(() -> Unit)?>(null)
     private val latencies = mutableStateMapOf<String, String>()
+    private var returningFromWeb = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +116,28 @@ class StudioActivity : ComponentActivity() {
         refresh()
         loadProfiles()
         readHotspot()
+    }
+
+    private fun openWebPanel() {
+        if (busy) return
+        returningFromWeb = true
+        startActivity(Intent(this, WebPanelActivity::class.java))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (returningFromWeb && ::core.isInitialized) {
+            returningFromWeb = false
+            tcp = "Not tested"
+            udp = "Not tested"
+            ip = "--"
+            country = "--"
+            report = ""
+            latencies.clear()
+            refresh()
+            loadProfiles()
+            readHotspot()
+        }
     }
 
     private fun operate(command: String, after: (() -> Unit)? = null) {
@@ -436,6 +459,7 @@ class StudioActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp)
                 ) { Icon(Icons.Rounded.Security, null); Spacer(Modifier.width(8.dp)); Text("Install ALSAYED core") }
             }
+            ActionCard("Open Web panel", "Original ALSAYED interface • inside the app", Icons.Rounded.Dns) { openWebPanel() }
             ActionCard("Saved connections", "Manage and test your SOCKS5 profiles", Icons.Rounded.Dns) { tab = 1 }
             ActionCard("App routing", "Choose which apps use the proxy", Icons.Rounded.Apps) { tab = 2 }
             if (report.isNotEmpty()) TextButton(onClick = { dialog = report.take(4000) }) {
@@ -620,6 +644,7 @@ class StudioActivity : ComponentActivity() {
             .padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Text("PREFERENCES", color = Blue, fontSize = 11.sp, letterSpacing = 2.sp)
             Text("Settings", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            ActionCard("Open Web panel", "Use the original local web interface", Icons.Rounded.Dns) { openWebPanel() }
             ActionCard("Setup or update core", "Install verified engine components", Icons.Rounded.Security) {
                 ask("Install / update core? Disconnect first. Root and internet required.") {
                     busy = true

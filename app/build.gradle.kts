@@ -12,8 +12,8 @@ android {
         applicationId = "com.alsayed.proxy"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.2-final-rc"
+        versionCode = 7
+        versionName = "0.4.3-web-panel"
     }
 
     buildFeatures { compose = true }
