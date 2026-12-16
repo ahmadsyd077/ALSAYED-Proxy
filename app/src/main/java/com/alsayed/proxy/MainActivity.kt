@@ -29,11 +29,11 @@ class MainActivity : Activity() {
     private val base = "/data/adb/alsayed-proxy"
     private val installerSha256 = "1686acc6ed2b407a0f229096a7b25c46fd063d0493845067b49ee3d87d630522"
     private val installerRequest = 4211
-    private val background = Color.rgb(9, 17, 30)
-    private val surface = Color.rgb(19, 33, 53)
-    private val ink = Color.rgb(233, 241, 251)
-    private val muted = Color.rgb(155, 173, 198)
-    private val accent = Color.rgb(67, 184, 249)
+    private val background = Design.background
+    private val surface = Design.panel
+    private val ink = Design.text
+    private val muted = Design.secondary
+    private val accent = Design.blue
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var body: LinearLayout
     private lateinit var output: TextView
@@ -85,24 +85,26 @@ class MainActivity : Activity() {
             setTextIsSelectable(true)
         }
 
-    private fun action(text: String, onClick: () -> Unit): Button =
-        Button(this).apply {
-            this.text = text
-            isAllCaps = false
-            setTextColor(ink)
-            background = rounded(surface)
-            setOnClickListener { if (!busy) onClick() }
-        }
+    private fun action(text: String, onClick: () -> Unit): View =
+        Design.action(this, text, when {
+            text.contains("Refresh", true) -> "refresh"
+            text.contains("diagnos", true) -> "pulse"
+            text.contains("Profile", true) -> "profiles"
+            text.contains("App", true) -> "apps"
+            text.contains("Hotspot", true) -> "wifi"
+            text.contains("Install", true) -> "shield"
+            text.contains("log", true) -> "log"
+            else -> "chevron"
+        }) { if (!busy) onClick() }
 
     private fun addButton(text: String, action: () -> Unit) {
-        body.addView(action(text, action), LinearLayout.LayoutParams(-1, dp(54)).apply {
-            topMargin = dp(9)
+        body.addView(action(text, action), LinearLayout.LayoutParams(-1, dp(57)).apply {
+            topMargin = dp(11)
         })
     }
 
     private fun addSection(title: String, subtitle: String) {
-        body.addView(label(title, 20f, ink, true))
-        body.addView(label(subtitle, 13f, muted))
+        body.addView(Design.title(this, title, subtitle))
     }
 
     private fun render() {
