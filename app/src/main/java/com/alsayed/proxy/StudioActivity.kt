@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -189,7 +190,7 @@ class StudioActivity : ComponentActivity() {
                 it.matches(Regex("(0|[1-9][0-9]{0,2})")) && (it.toIntOrNull() ?: 256) <= 255
             }
         }
-        val validPort = port.toIntOrNull() in 1..65535
+        val validPort = (port.toIntOrNull() ?: 0) in 1..65535
         val validName = name.matches(Regex("[a-zA-Z0-9._ -]{1,64}"))
         val validAuth = (user.isEmpty() && pass.isEmpty()) ||
             (user.isNotEmpty() && pass.isNotEmpty() &&
