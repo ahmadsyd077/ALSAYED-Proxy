@@ -89,6 +89,7 @@ class StudioActivity : ComponentActivity() {
     private var ip by mutableStateOf("--")
     private var country by mutableStateOf("--")
     private var report by mutableStateOf("")
+    private var hotspotMode by mutableStateOf("Unknown")
     private var entries by mutableStateOf<List<ProxyEntry>>(emptyList())
     private var form by mutableStateOf(false)
     private var editing by mutableStateOf<ProxyEntry?>(null)
@@ -113,6 +114,7 @@ class StudioActivity : ComponentActivity() {
         }
         refresh()
         loadProfiles()
+        readHotspot()
     }
 
     private fun operate(command: String, after: (() -> Unit)? = null) {
@@ -146,6 +148,28 @@ class StudioActivity : ComponentActivity() {
                 r.ok -> "Ready to connect"
                 else -> "Unable to verify status"
             }
+        }
+    }
+
+    private fun readHotspot() {
+        core.hotspotMode { result ->
+            if (result.ok) {
+                val mode = result.output.trim()
+                hotspotMode = if (mode == "proxy" || mode == "direct") mode else "Unknown"
+            }
+        }
+    }
+
+    private fun changeHotspot(next: String) {
+        if (busy) return
+        busy = true
+        core.setHotspot(next) { result ->
+            busy = false
+            if (result.ok) {
+                readHotspot()
+                refresh()
+                dialog = "Hotspot mode saved: " + next
+            } else dialog = "Hotspot update failed: " + result.output.take(1000)
         }
     }
 
@@ -606,8 +630,33 @@ class StudioActivity : ComponentActivity() {
                     }
                 }
             }
-            ActionCard("Hotspot sharing", "Direct or Proxy mode", Icons.Rounded.WifiTethering) {
-                startActivity(Intent(this@StudioActivity, MainActivity::class.java))
+            Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                Column(Modifier.padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.WifiTethering, null, tint = Blue)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("Hotspot sharing", color = White, fontWeight = FontWeight.SemiBold)
+                            Text("Current mode: " + hotspotMode.uppercase(),
+                                fontSize = 12.sp, color = Secondary)
+                        }
+                    }
+                    Spacer(Modifier.height(15.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { ask("Use Direct hotspot mode? This can restart the active routing policy.") {
+                                changeHotspot("direct")
+                            } }, enabled = !busy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Direct") }
+                        Button(
+                            onClick = { ask("Use Proxy hotspot mode? This can restart the active routing policy.") {
+                                changeHotspot("proxy")
+                            } }, enabled = !busy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Proxy") }
+                    }
+                }
             }
             ActionCard("Detailed diagnostics", "Inspect engine operation", Icons.Rounded.Speed) {
                 if (report.isNotEmpty()) dialog = report.take(4000)
