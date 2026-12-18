@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:allowBackup="false"
         android:supportsRtl="true"
@@ -12,6 +15,13 @@
         android:theme="@style/AlsayedTheme"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config">
+        <service
+            android:name=".ReconnectService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled monitoring and recovery of an active on-device rooted proxy session across network changes." />
+        </service>
         <activity android:name=".NetworkAuditActivity" android:exported="false" />
         <activity android:name=".WebPanelActivity" android:exported="false" />
         <activity android:name=".ProfileActivity" android:exported="false" />

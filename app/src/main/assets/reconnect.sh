@@ -1,0 +1,113 @@
+#!/system/bin/sh
+# Executed from the APK on stdin. Never tear down an active route to recover it.
+set -u
+umask 077
+B=/data/adb/alsayed-proxy
+PATH="$B/bin:/data/adb/ksu/bin:/system/bin:/system/xbin"
+export PATH
+BB=$B/bin/busybox
+BIN=$B/sing-box
+CFG=$B/config.json
+mode=${1:-}
+permit=${2:-}
+token=${3:-}
+result() { printf 'RECOVERY=%s\n' "$1"; exit 0; }
+authorized() {
+ [ -n "$token" ] && [ -f "$permit" ] && [ "$(cat "$permit" 2>/dev/null)" = "$token" ]
+}
+session() {
+ authorized || result CANCELLED
+ [ ! -f "$B/transition" ] || result BUSY
+ [ -f "$B/active" ] || result OFF
+}
+[ "$(id -u)" = 0 ] || result UNSAFE
+case "$mode" in offline|check|recover) ;; *) result UNSAFE;; esac
+session
+[ "$mode" != offline ] || result WAIT
+[ -x "$BB" ] && [ -x "$BIN" ] && [ -s "$CFG" ] || result UNSAFE
+read_pid() {
+ p=$(cat "$B/pid" 2>/dev/null) || result UNSAFE
+ case "$p" in ''|*[!0-9]*) result UNSAFE;; esac
+ [ "$p" -gt 1 ] 2>/dev/null || result UNSAFE
+}
+routing_ok() {
+ iptables -t mangle -C OUTPUT -j ASPT_OUT &&
+ iptables -t mangle -C PREROUTING -j ASPT_IN &&
+ iptables -t filter -C OUTPUT -j ASPT_KILL &&
+ ip6tables -t filter -C OUTPUT -j ASPT_V6 &&
+ iptables -t mangle -C POSTROUTING -m mark --mark 0x01000000/0x01000000 ! -o lo -j DROP &&
+ ip -4 rule show | grep -Eq '^2024:.*fwmark 0x0*1000000/0x0*1000000 .*lookup 2024([[:space:]]|$)' &&
+ ip -4 route show table 2024 | grep -Eq '^local (default|0\.0\.0\.0/0) dev lo([[:space:]]|$)' || return 1
+ case "$(cat "$B/hotspot-mode" 2>/dev/null || echo direct)" in
+  direct) return 0;;
+  proxy) iptables -C FORWARD -j ASPT_HOT_FWD && ip6tables -C FORWARD -j ASPT_HOT_FWD;;
+  *) return 1;;
+ esac
+}
+# Require the engine itself to own the TCP and UDP listeners, not just any PID.
+listening() {
+ [ "$(readlink "/proc/$p/exe")" = "$BIN" ] || return 1
+ inodes=$(awk '$2=="0100007F:0600" && $4=="0A" {t=$10}
+               $2=="0100007F:0600" && $4=="07" {u=$10}
+               END{if(!t||!u)exit 1;print t,u}' "/proc/$p/net/tcp" "/proc/$p/net/udp") || return 1
+ set -- $inodes
+ sockets=$("$BB" ls -l "/proc/$p/fd/") || return 1
+ case "$sockets" in *"socket:[$1]"*) ;; *) return 1;; esac
+ case "$sockets" in *"socket:[$2]"*) return 0;; *) return 1;; esac
+}
+recover_dead() {
+ # The existing controller uses this same lock. Do not inherit it in sing-box.
+ exec 9>>"$B/operation.lock"
+ "$BB" flock -n 9 || result BUSY
+ session
+ old=$p
+ read_pid
+ [ "$old" = "$p" ] && [ ! -d "/proc/$p" ] || result BUSY
+ routing_ok || result UNSAFE
+ # Refuse to launch over a live untracked engine or an occupied port.
+ for other in $(pidof sing-box 2>/dev/null); do
+  [ "$(readlink "/proc/$other/exe")" != "$BIN" ] || result UNSAFE
+ done
+ awk '$2 ~ /:0600$/ && ($4=="0A" || $4=="07"){exit 1}' /proc/net/tcp /proc/net/udp || result UNSAFE
+ session
+ "$BB" nohup "$BIN" run -c "$CFG" 9>&- </dev/null >>"$B/log" 2>&1 &
+ child=$!
+ if ! (printf '%s\n' "$child" > "$B/pid.recovery" && mv -f "$B/pid.recovery" "$B/pid"); then
+  # Only our own just-spawned child can be signalled here.
+  kill "$child" 2>/dev/null || :
+  result UNSAFE
+ fi
+ p=$child
+ exec 9>&-
+ n=0
+ while [ "$n" -lt 25 ]; do
+  session
+  [ "$(cat "$B/pid")" = "$p" ] && [ -d "/proc/$p" ] || result RETRY
+  listening && return 0
+  "$BB" sleep 0.2
+  n=$((n+1))
+ done
+ result RETRY
+}
+probe() {
+ timeout 10 "$BIN" -c "$CFG" -o proxy tools fetch "$1" >/dev/null 2>&1
+}
+check_session() {
+ read_pid
+ routing_ok || result UNSAFE
+ "$BIN" check -c "$CFG" >/dev/null 2>&1 || result UNSAFE
+ if [ ! -d "/proc/$p" ]; then
+  [ "$mode" = recover ] || result DEAD
+  recover_dead
+ fi
+ listening || result UNSAFE
+ session
+ if ! probe https://1.1.1.1/cdn-cgi/trace; then
+  session
+  probe https://www.google.com/generate_204 || result RETRY
+ fi
+ session
+ [ "$(cat "$B/pid")" = "$p" ] && listening && routing_ok || result RETRY
+ result OK
+}
+check_session 2>/dev/null

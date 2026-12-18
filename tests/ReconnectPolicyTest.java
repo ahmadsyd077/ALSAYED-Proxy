@@ -1,0 +1,35 @@
+package com.alsayed.proxy;
+
+public class ReconnectPolicyTest {
+    public static void main(String[] args) {
+        ReconnectPolicy p = new ReconnectPolicy();
+        assert p.mode() == null;
+        assert p.accept("DEAD", 0.5) == -1;
+        p.reset(false);
+        assert p.mode().equals("offline");
+        assert p.accept("WAIT", .5) == 120000;
+        p.reset(true);
+        assert p.mode().equals("check");
+        for (int n : new int[]{2, 5, 10, 20, 40, 60, 60}) {
+            assert p.accept("RETRY", .5) == n * 1000;
+            assert p.mode().equals("check");
+        }
+        assert p.state() == ReconnectPolicy.State.FAILED;
+        assert p.accept("OK", .5) == 180000;
+        assert p.state() == ReconnectPolicy.State.ONLINE;
+        assert p.accept("DEAD", 0) == 1800;
+        assert p.mode().equals("recover");
+        assert p.accept("UNSAFE", .5) == 60000;
+        assert p.mode().equals("check");
+        p.reset(true);
+        assert p.accept("BUSY", 1) == 2200;
+        assert p.accept("DEAD", .5) == 5000;
+        p.reset(false);
+        assert p.mode().equals("offline");
+        assert p.accept("OFF", .5) == -1 && p.mode()==null;
+        p.reset(true);
+        assert p.accept("CANCELLED", .5) == -1;
+        assert p.accept("OK", .5) == -1 && p.mode()==null;
+        System.out.println("PASS: disabled, offline, recovery, jitter, limits, manual stop and cancellation");
+    }
+}

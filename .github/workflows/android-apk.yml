@@ -38,6 +38,13 @@ jobs:
         run: sh tests/exit-probe-test.sh
       - name: P0 diagnostic fixture tests
         run: sh tests/p0-audit-test.sh
+      - name: Opt-in reconnect policy and root fixtures
+        run: |
+          sh -n app/src/main/assets/reconnect.sh
+          sh tests/reconnect-test.sh
+          mkdir -p "$RUNNER_TEMP/rc-test"
+          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/ReconnectPolicy.java tests/ReconnectPolicyTest.java
+          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.ReconnectPolicyTest
       - name: Build APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Upload APK

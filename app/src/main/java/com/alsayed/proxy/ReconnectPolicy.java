@@ -1,0 +1,55 @@
+package com.alsayed.proxy;
+
+/** Main-thread state for a single opt-in monitoring session. */
+final class ReconnectPolicy {
+    enum State { OFF, CONNECTING, CHECKING, ONLINE, WAITING, RETRYING, FAILED, UNAVAILABLE }
+    private static final int[] BACKOFF = {2, 5, 10, 20, 40, 60};
+    private int failures;
+    private boolean dead;
+    private State state = State.OFF;
+
+    State state() { return state; }
+
+    void reset(boolean network) {
+        failures = 0;
+        dead = false;
+        state = network ? State.CHECKING : State.WAITING;
+    }
+
+    String mode() {
+        if (state == State.OFF) return null;
+        if (state == State.WAITING) return "offline";
+        return dead ? "recover" : "check";
+    }
+
+    // Only a previously observed missing PID permits a recovery attempt.
+    long accept(String result, double random) {
+        if (state == State.OFF) return -1;
+        dead = false;
+        switch (result) {
+            case "CANCELLED":
+            case "OFF":
+                state = State.OFF;
+                return -1;
+            case "WAIT":
+                reset(false);
+                return 120_000;
+            case "OK":
+                failures = 0;
+                state = State.ONLINE;
+                return 180_000;
+            case "DEAD":
+                dead = true;
+                break;
+            case "UNSAFE":
+                state = State.FAILED;
+                return 60_000;
+            default:
+                break;
+        }
+        int seconds = BACKOFF[failures];
+        if (failures < BACKOFF.length - 1) failures++;
+        state = seconds == 60 ? State.FAILED : State.RETRYING;
+        return Math.min(60_000, Math.round(seconds * (900 + 200 * random)));
+    }
+}

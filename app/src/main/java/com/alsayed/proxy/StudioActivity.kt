@@ -1,5 +1,6 @@
 package com.alsayed.proxy
 
+import com.alsayed.proxy.ReconnectPolicy.State as Recovery
 import android.content.Intent
 import android.content.ClipData
 import android.content.ClipDescription
@@ -63,6 +64,8 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -113,6 +116,21 @@ class StudioActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var connected by mutableStateOf(false)
     private var installed by mutableStateOf(false)
+    private var autoReconnect by mutableStateOf(false)
+    private val notificationPermission = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { /* Monitoring can continue if notification display is declined. */ }
+
+    private fun configureRecovery(enable: Boolean) {
+        autoReconnect = enable
+        ReconnectService.configure(this, enable, connected)
+        if (enable && Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (!enable) refresh()
+    }
+
     private var status by mutableIntStateOf(R.string.testing)
     private var report by mutableStateOf("")
     private var hotspotMode by mutableStateOf("Unknown")
@@ -135,6 +153,7 @@ class StudioActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         core = CoreClient(this)
+        autoReconnect = ReconnectService.enabled(this)
         appearance = getSharedPreferences("alsayed-ui", MODE_PRIVATE).getString("appearance", "system")?.takeIf { it in listOf("system", "light", "dark") } ?: "system"
         setContent {
             val dark = when (appearance) {
@@ -272,7 +291,10 @@ class StudioActivity : ComponentActivity() {
             clearSamples()
             report = ""
         }
+        if (command == "stop") ReconnectService.manualStop(this)
+        if (command == "start") ReconnectService.beforeConnect(this)
         core.action(command) { r ->
+            if (command == "start") ReconnectService.afterConnect()
             busy = false
             if (r.ok) {
                 if (command == "check") report = r.output
@@ -305,6 +327,10 @@ class StudioActivity : ComponentActivity() {
                 else -> R.string.exit_status_unknown
             }
             if (!connected) { preferredId = ""; report = "" }
+            if (connected && autoReconnect && !busy && !isFinishing &&
+                lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                ReconnectService.observe(this)
+            }
             if (ready && watchingHome) probeExit(ticket)
         }
     }
@@ -348,6 +374,7 @@ class StudioActivity : ComponentActivity() {
         if (busy) return
         busy = true
         if (verb == "connect") {
+            ReconnectService.beforeConnect(this)
             clearSamples()
             report = ""
         }
@@ -363,6 +390,7 @@ class StudioActivity : ComponentActivity() {
                     if (sample != null) measurements[item.id] = sample
                 }
                 "connect" -> {
+                    ReconnectService.afterConnect()
                     if (result.ok) preferredId = item.id
                     else dialog = "Connection failed: " + result.output.take(1100)
                     refresh()
@@ -518,10 +546,24 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun HomeScreen() {
-        val sample = exitSample
+        val recovery = if (autoReconnect) ReconnectService.state else Recovery.OFF
+        val interrupted = recovery == Recovery.FAILED || recovery == Recovery.WAITING || recovery == Recovery.RETRYING
+        var needsRefresh by remember { mutableStateOf(false) }
+        LaunchedEffect(recovery) {
+            if (interrupted) {
+                needsRefresh = true
+                clearSamples()
+            } else if (needsRefresh && watchingHome && !busy && (recovery == Recovery.ONLINE || recovery == Recovery.OFF)) {
+                needsRefresh = false
+                refresh()
+            }
+        }
+        val sample = exitSample?.takeUnless { interrupted }
         val owner = entries.firstOrNull { it.id == sample?.profileId }
         val tint = when {
-            sample != null -> Blue
+            recovery == Recovery.FAILED -> Coral
+            interrupted -> Amber
+            sample != null || (connected && recovery == Recovery.ONLINE) -> Blue
             connected -> Amber
             else -> Secondary
         }
@@ -537,6 +579,8 @@ class StudioActivity : ComponentActivity() {
                             Text(stringResource(R.string.device_proxy), color = White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, modifier = Modifier.weight(1f))
                             Surface(color = Layer2, shape = RoundedCornerShape(30.dp)) {
                                 Text(stringResource(when {
+                                    recovery == Recovery.CONNECTING -> recovery.label
+                                    connected && recovery != Recovery.OFF && recovery != Recovery.UNAVAILABLE -> recovery.label
                                     sample != null -> R.string.exit_active
                                     checkingExit -> R.string.testing
                                     connected -> R.string.active_unverified
@@ -561,6 +605,8 @@ class StudioActivity : ComponentActivity() {
                         }
                         Spacer(Modifier.height(12.dp))
                         when {
+                            interrupted && connected -> Text(stringResource(R.string.rc_no_direct),
+                                color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
                             sample != null -> {
                                 if (owner != null) Text(owner.name, color = White, fontWeight = FontWeight.SemiBold)
                                 else ExitDetails(sample)
@@ -572,6 +618,8 @@ class StudioActivity : ComponentActivity() {
                             }
                             else -> Text(stringResource(status), fontSize = 15.sp, color = White, textAlign = TextAlign.Center)
                         }
+                        if (recovery == Recovery.UNAVAILABLE) Text(stringResource(R.string.rc_unavailable),
+                            color = Coral, fontSize = 12.sp, textAlign = TextAlign.Center)
                         if (!installed) Button(onClick = { beginSetup() }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 13.dp)) {
                             Text(stringResource(R.string.setup_install))
                         }
@@ -773,6 +821,21 @@ class StudioActivity : ComponentActivity() {
             Text(stringResource(R.string.group_engine), color = Blue, fontWeight = FontWeight.SemiBold)
             ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
                 ask(getString(R.string.setup_confirm)) { beginSetup() }
+            }
+            Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
+            Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.rc_title), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.rc_desc), color = Secondary, fontSize = 13.sp)
+                        if (autoReconnect && ReconnectService.state != Recovery.OFF) {
+                            Text(stringResource(ReconnectService.state.label), color = if (ReconnectService.state == Recovery.ONLINE) Blue else Secondary, fontSize = 13.sp)
+                        }
+                    }
+                    val label = stringResource(R.string.rc_title)
+                    Switch(checked = autoReconnect, enabled = !busy, onCheckedChange = { configureRecovery(it) },
+                        modifier = Modifier.semantics { contentDescription = label })
+                }
             }
             Text(stringResource(R.string.group_appearance), color = Blue, fontWeight = FontWeight.SemiBold)
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {

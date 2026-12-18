@@ -100,4 +100,15 @@
     <string name="exit_checking">جارٍ فحص عنوان الخروج…</string>
     <string name="exit_retry">تعذّر معرفة عنوان الخروج · إعادة المحاولة</string>
     <string name="exit_verified">نجح اختبار HTTPS عبر البروكسي</string>
+    <string name="rc_group">الاتصال</string>
+    <string name="rc_title">إعادة الاتصال التلقائي</string>
+    <string name="rc_desc">مراقبة البروكسي النشط في الخلفية وإعادة المحاولة عند عودة الشبكة. فصل البروكسي يوقف المحاولات.</string>
+    <string name="rc_connecting">جارٍ الاتصال…</string>
+    <string name="rc_checking">جارٍ التحقق…</string>
+    <string name="rc_online">متصل</string>
+    <string name="rc_waiting">بانتظار الشبكة</string>
+    <string name="rc_retrying">جارٍ إعادة الاتصال…</string>
+    <string name="rc_failed">فشل الاتصال</string>
+    <string name="rc_unavailable">تعذّرت المراقبة في الخلفية. أعد فتح التطبيق للمحاولة مجددًا.</string>
+    <string name="rc_no_direct">لن يتحوّل التطبيق تلقائيًا إلى اتصال مباشر.</string>
 </resources>

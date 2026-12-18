@@ -100,4 +100,15 @@
     <string name="exit_checking">Checking exit IP…</string>
     <string name="exit_retry">Exit IP unavailable · Retry</string>
     <string name="exit_verified">HTTPS test via proxy succeeded</string>
+    <string name="rc_group">Connection</string>
+    <string name="rc_title">Auto reconnect</string>
+    <string name="rc_desc">Monitor the active proxy in the background and retry when the network returns. Disconnect to stop retries.</string>
+    <string name="rc_connecting">Connecting…</string>
+    <string name="rc_checking">Verifying…</string>
+    <string name="rc_online">Connected</string>
+    <string name="rc_waiting">Waiting for network</string>
+    <string name="rc_retrying">Reconnecting…</string>
+    <string name="rc_failed">Connection failed</string>
+    <string name="rc_unavailable">Background monitoring unavailable. Reopen the app to retry.</string>
+    <string name="rc_no_direct">No automatic switch to a direct connection.</string>
 </resources>
