@@ -91,4 +91,13 @@
     <string name="confirm_action">Confirm action</string>
     <string name="continue_action">Continue</string>
     <string name="ok">OK</string>
+    <string name="exit_setup_needed">Finish setup to connect</string>
+    <string name="exit_changing">Updating connection…</string>
+    <string name="exit_routing_unknown">Check the engine and routing rules</string>
+    <string name="exit_ready">Ready to connect</string>
+    <string name="exit_status_unknown">Unable to check connection</string>
+    <string name="exit_active">Proxy active</string>
+    <string name="exit_checking">Checking exit IP…</string>
+    <string name="exit_retry">Exit IP unavailable · Retry</string>
+    <string name="exit_verified">HTTPS test via proxy succeeded</string>
 </resources>

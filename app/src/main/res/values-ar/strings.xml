@@ -91,4 +91,13 @@
     <string name="confirm_action">تأكيد الإجراء</string>
     <string name="continue_action">متابعة</string>
     <string name="ok">موافق</string>
+    <string name="exit_setup_needed">أكمل الإعداد للاتصال</string>
+    <string name="exit_changing">جارٍ تحديث الاتصال…</string>
+    <string name="exit_routing_unknown">تحقّق من المحرك وقواعد التوجيه</string>
+    <string name="exit_ready">جاهز للاتصال</string>
+    <string name="exit_status_unknown">تعذّر التحقق من حالة الاتصال</string>
+    <string name="exit_active">البروكسي نشط</string>
+    <string name="exit_checking">جارٍ فحص عنوان الخروج…</string>
+    <string name="exit_retry">تعذّر معرفة عنوان الخروج · إعادة المحاولة</string>
+    <string name="exit_verified">نجح اختبار HTTPS عبر البروكسي</string>
 </resources>

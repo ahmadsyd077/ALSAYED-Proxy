@@ -34,6 +34,8 @@ jobs:
       - name: Validate profile bridge shell
         run: |
           sh -n app/src/main/assets/profile-bridge.sh
+      - name: Exit IP and session isolation tests
+        run: sh tests/exit-probe-test.sh
       - name: P0 diagnostic fixture tests
         run: sh tests/p0-audit-test.sh
       - name: Build APK

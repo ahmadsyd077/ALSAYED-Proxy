@@ -10,6 +10,46 @@ valid_id() {
  case "$1" in *[!0-9a-f]*|'') return 1;; esac
  [ "${#1}" = 24 ]
 }
+# Read only the single SOCKS outbound written by the v7 template. Never send
+# credentials to the app or put them in the probe command line.
+active_proxy() {
+ [ -f "$B/active" ] && [ ! -e "$B/transition" ] || return 1
+ current=$(cat "$B/pid" 2>/dev/null) || return 1
+ case "$current" in ''|*[!0-9]*) return 1;; esac
+ [ "$current" = "$pid" ] && [ "$current" -gt 1 ] || return 1
+ [ "$(readlink "/proc/$current/exe" 2>/dev/null)" = "$B/sing-box" ] || return 1
+ awk -F'"' '
+  /^ "outbounds":\[\{$/ {inside=1; next}
+  inside && /^ \}\],$/ {inside=0; next}
+  !inside {next}
+  /^  "type":"socks",$/ {socks++}
+  /^  "tag":"proxy",$/ {tag++}
+  /^  "server":"[0-9.]+",$/ {h=$4; hosts++}
+  /^  "server_port":[0-9]+,$/ {p=$3; gsub(/[:,]/,"",p); ports++}
+  /^  "version":"5",$/ {v++}
+  /^  "username":"[a-zA-Z0-9._@%+=\/-]*",$/ {u=$4; users++}
+  /^  "password":"[a-zA-Z0-9._@%+=:\/-]*"$/ {pw=$4; passwords++}
+  END {
+   if(inside || socks!=1 || tag!=1 || hosts!=1 || ports!=1 || v!=1 ||
+      users!=1 || passwords!=1 || p+0<1 || p+0>65535 || (u=="" && pw!="")) exit 1
+   printf "%s:%s",h,p
+   if(u!="") printf ":%s:%s",u,pw
+  }' "$B/config.json" 2>/dev/null
+}
+matching_profile() {
+ # Same endpoint with different logins may route to different countries.
+ # Ambiguous exact duplicates stay unassigned unless just selected by ID.
+ match=
+ for file in "$P"/*.profile; do
+  [ -f "$file" ] || continue
+  key=${file##*/}; key=${key%.profile}
+  valid_id "$key" || continue
+  [ "$(sed -n '2p' "$file")" = "$raw" ] || continue
+  if [ "$key" = "$1" ]; then printf '%s' "$key"; return; fi
+  if [ -z "$match" ]; then match=$key; else match=ambiguous; fi
+ done
+ if [ "$match" != ambiguous ]; then printf '%s' "$match"; fi
+}
 case "${1:-}" in
  list)
   for f in "$P"/*.profile; do
@@ -69,15 +109,25 @@ case "${1:-}" in
   cp "$P/$id.profile" "$P/$new.profile"
   chmod 600 "$P/$new.profile"
   echo "PROFILE_DUPLICATED";;
- test)
+ test|active-test)
   id=${2:-}
-  valid_id "$id" || exit 1
-  f="$P/$id.profile"
-  [ -f "$f" ] || exit 1
-  raw=$(sed -n '2p' "$f")
+  if [ "$1" = active-test ]; then
+   [ -z "$id" ] || valid_id "$id" || exit 1
+   pid=$(cat "$B/pid" 2>/dev/null) || exit 1
+   raw=$(active_proxy) || exit 1
+  else
+   valid_id "$id" || exit 1
+   f="$P/$id.profile"
+   [ -f "$f" ] || exit 1
+   raw=$(sed -n '2p' "$f")
+  fi
+  case "$raw" in ''|*[!a-zA-Z0-9._@%+=:/-]*) exit 1;; esac
   host=${raw%%:*}
   tail=${raw#*:}
   port=${tail%%:*}
+  printf '%s\n' "$host" | awk -F. 'NF!=4{exit 1}{for(i=1;i<=4;i++)if($i!~/^(0|[1-9][0-9]*)$/ || $i>255)exit 1}' || exit 1
+  case "$port" in ''|*[!0-9]*) exit 1;; esac
+  [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
   user=''
   pass=''
   if [ "$tail" != "$port" ]; then
@@ -90,11 +140,17 @@ case "${1:-}" in
     printf 'proxy = "socks5h://%s:%s"\n' "$host" "$port"
     if [ -n "$user" ]; then printf 'proxy-user = "%s:%s"\n' "$user" "$pass"; fi
   } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 15 --max-time 30 -fsS -w '\nASPT_TIME=%{time_total}\n' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo "TEST_FAILED"; exit 1; }
+  if [ "$1" = active-test ]; then
+   owner=$(matching_profile "$id")
+   now=$(active_proxy) || exit 1
+   [ "$now" = "$raw" ] || exit 1
+   printf 'ACTIVE_PROFILE=%s\n' "$owner"
+  fi
   printf '%s\n' "$trace" | awk '
-   /^ASPT_TIME=[0-9]+[.][0-9]+$/ {sub(/^ASPT_TIME=/,"");printf "LATENCY_MS=%.0f\n",$0*1000; ok=1}
-   /^ip=[0-9a-fA-F:.]+$/ && length($0)<=48 {sub(/^ip=/,"");print "EXIT_IP=" $0}
+   /^ASPT_TIME=[0-9]+[.][0-9]+$/ {sub(/^ASPT_TIME=/,"");printf "LATENCY_MS=%.0f\n",$0*1000; ok++}
+   /^ip=[0-9a-fA-F:.]+$/ && length($0)<=48 {sub(/^ip=/,"");print "EXIT_IP=" $0; ips++}
    /^loc=[A-Z][A-Z]$/ {sub(/^loc=/,"");print "EXIT_COUNTRY=" $0}
-   END{if(!ok)exit 1}';;
+   END{if(ok!=1 || ips!=1)exit 1}';;
  connect)
   id=${2:-}
   valid_id "$id" || exit 1

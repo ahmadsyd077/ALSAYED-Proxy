@@ -85,14 +85,21 @@ class CoreClient(private val context: Context) {
 
     private fun bridgePath(): String {
         val file = File(context.filesDir, "profile-bridge-v2.sh")
-        context.assets.open("profile-bridge.sh").use { source ->
-            file.outputStream().use { target -> source.copyTo(target) }
+        // A background probe may still be reading the previous script.
+        val tmp = File.createTempFile("profile-", ".tmp", context.filesDir)
+        try {
+            context.assets.open("profile-bridge.sh").use { source ->
+                tmp.outputStream().use { target -> source.copyTo(target) }
+            }
+            check(tmp.renameTo(file))
+        } finally {
+            tmp.delete()
         }
         return file.absolutePath
     }
 
     fun profile(verb: String, id: String = "", payload: String? = null, done: (CoreReply) -> Unit) {
-        if (verb !in listOf("list", "save", "connect", "delete", "test", "duplicate") ||
+        if (verb !in listOf("list", "save", "connect", "delete", "test", "active-test", "duplicate") ||
             (id.isNotEmpty() && !id.matches(Regex("[0-9a-f]{24}")))) {
             done(CoreReply(false, "Invalid profile request"))
             return

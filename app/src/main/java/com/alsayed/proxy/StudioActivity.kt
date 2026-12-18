@@ -9,7 +9,6 @@ import android.app.LocaleManager
 import android.os.Build
 import android.os.LocaleList
 import android.os.PersistableBundle
-import java.util.Locale
 import java.text.DateFormat
 import java.util.Date
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -20,7 +19,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
@@ -107,7 +105,6 @@ private val LightEmerald = lightColorScheme(
     surfaceVariant = Color(0xFFE4F0E9), onSurfaceVariant = Color(0xFF455C57),
     error = Color(0xFFB91C1C)
 )
-private data class ProfileMeasurement(val latencyMs: Long, val exitIp: String?, val countryCode: String?, val measuredAt: Long)
 private val Shape = RoundedCornerShape(24.dp)
 
 class StudioActivity : ComponentActivity() {
@@ -116,11 +113,7 @@ class StudioActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var connected by mutableStateOf(false)
     private var installed by mutableStateOf(false)
-    private var status by mutableStateOf("Checking your connection")
-    private var tcp by mutableStateOf("Not tested")
-    private var udp by mutableStateOf("Not tested")
-    private var ip by mutableStateOf("--")
-    private var country by mutableStateOf("--")
+    private var status by mutableIntStateOf(R.string.testing)
     private var report by mutableStateOf("")
     private var hotspotMode by mutableStateOf("Unknown")
     private var entries by mutableStateOf<List<ProxyEntry>>(emptyList())
@@ -128,10 +121,10 @@ class StudioActivity : ComponentActivity() {
     private var editing by mutableStateOf<ProxyEntry?>(null)
     private var dialog by mutableStateOf("")
     private var confirm by mutableStateOf<(() -> Unit)?>(null)
-    private val latencies = mutableStateMapOf<String, String>()
+    private val manualChecks = mutableStateMapOf<String, Boolean>()
     private var returningFromWeb = false
     private var appearance by mutableStateOf("system")
-    private val measurements = mutableStateMapOf<String, ProfileMeasurement>()
+    private val measurements = mutableStateMapOf<String, ExitSample>()
     private var setupVisible by mutableStateOf(false)
     private var setupRunning by mutableStateOf(false)
     private var setupSuccess by mutableStateOf(false)
@@ -160,9 +153,6 @@ class StudioActivity : ComponentActivity() {
             }
             MaterialTheme(colorScheme = palette) { AppContent() }
         }
-        refresh()
-        loadProfiles()
-        readHotspot()
     }
 
     private fun openWebPanel() {
@@ -171,57 +161,151 @@ class StudioActivity : ComponentActivity() {
         startActivity(Intent(this, WebPanelActivity::class.java))
     }
 
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val connectivity by lazy { getSystemService(android.net.ConnectivityManager::class.java) }
+    private var defaultNetwork: android.net.Network? = null
+    private var watchingHome = false
+    private var eventsRegistered = false
+    private var generation = 0L
+    private var preferredId = ""
+    private var exitSample by mutableStateOf<ExitSample?>(null)
+    private var checkingExit by mutableStateOf(false)
+    private var exitFailed by mutableStateOf(false)
+    private val rotationCheck = Runnable { if (watchingHome) refresh() }
+    private val networkEvents = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            if (!watchingHome || network == defaultNetwork) return
+            defaultNetwork = network
+            refresh()
+        }
+
+        override fun onLost(network: android.net.Network) {
+            if (!watchingHome || network != defaultNetwork) return
+            defaultNetwork = null
+            refresh()
+        }
+    }
+
+    private fun clearSamples() {
+        generation++
+        mainHandler.removeCallbacks(rotationCheck)
+        exitSample = null
+        checkingExit = false
+        exitFailed = false
+        measurements.clear()
+        manualChecks.clear()
+    }
+
+    private fun enterHome() {
+        if (watchingHome) return
+        watchingHome = true
+        defaultNetwork = connectivity?.activeNetwork
+        eventsRegistered = try {
+            connectivity?.registerDefaultNetworkCallback(networkEvents, mainHandler) != null
+        } catch (_: RuntimeException) {
+            // Some ROMs limit callbacks. Entry and manual checks still work.
+            false
+        }
+        loadProfiles()
+        readHotspot()
+        refresh()
+    }
+
+    private fun leaveHome() {
+        if (!watchingHome) return
+        watchingHome = false
+        if (eventsRegistered) {
+            connectivity?.unregisterNetworkCallback(networkEvents)
+            eventsRegistered = false
+        }
+        defaultNetwork = null
+        clearSamples()
+    }
+
+    private fun selectTab(next: Int) {
+        if (tab == next) {
+            if (next == 0 && !checkingExit && !busy) refresh()
+            return
+        }
+        tab = next
+        if (next == 0) enterHome() else leaveHome()
+    }
+
     override fun onResume() {
         super.onResume()
-        if (returningFromWeb && ::core.isInitialized) {
-            returningFromWeb = false
-            tcp = "Not tested"
-            udp = "Not tested"
-            ip = "--"
-            country = "--"
-            report = ""
-            latencies.clear()
-            measurements.clear()
+        if (tab == 0) enterHome()
+        else if (returningFromWeb) {
             refresh()
-            loadProfiles()
             readHotspot()
+        }
+        if (returningFromWeb) { report = ""; preferredId = "" }
+        returningFromWeb = false
+    }
+
+    override fun onPause() {
+        leaveHome()
+        super.onPause()
+    }
+
+    private fun probeExit(ticket: Long) {
+        if (!eventsRegistered) defaultNetwork = connectivity?.activeNetwork
+        if (defaultNetwork == null) {
+            exitFailed = true
+            return
+        }
+        checkingExit = true
+        core.profile("active-test", preferredId) { result ->
+            if (!watchingHome || ticket != generation) return@profile
+            checkingExit = false
+            val sample = ExitSample.parse(result)
+            exitSample = sample
+            exitFailed = sample == null
+            // Rotation has no Android callback when only the upstream IP changes.
+            mainHandler.postDelayed(rotationCheck, 30 * 60_000L)
         }
     }
 
     private fun operate(command: String, after: (() -> Unit)? = null) {
         if (busy) return
         busy = true
+        if (command != "check") {
+            clearSamples()
+            report = ""
+        }
         core.action(command) { r ->
             busy = false
             if (r.ok) {
-                if (command == "check") {
-                    report = r.output
-                    tcp = if (r.output.contains("TCP: PASS")) "PASS" else if (r.output.contains("TCP: FAIL")) "FAIL" else "Unknown"
-                    udp = if (r.output.contains("UDP: PASS")) "PASS" else if (r.output.contains("UDP: FAIL")) "FAIL" else "Unknown"
-                    ip = Regex("(?m)^ip=([^\\r\\n]+)").find(r.output)?.groupValues?.get(1) ?: "Unavailable"
-                    country = Regex("(?m)^loc=([^\\r\\n]+)").find(r.output)?.groupValues?.get(1) ?: "--"
-                }
+                if (command == "check") report = r.output
                 after?.invoke()
-            } else dialog = if (command == "check") "Diagnostics failed: " + r.output.take(800) else r.output.take(1000)
+            } else {
+                if (command != "check") refresh()
+                dialog = if (command == "check") "Diagnostics failed: " + r.output.take(800) else r.output.take(1000)
+            }
         }
     }
 
     private fun refresh() {
+        clearSamples()
+        val ticket = generation
         core.status { r ->
+            if (ticket != generation || isDestroyed) return@status
             installed = !r.output.contains("CORE_MISSING")
             // Preserve the ability to stop an interrupted or unhealthy route.
             val lines = r.output.lineSequence().map { it.trim() }.toSet()
             connected = r.ok && ("ACTIVE" in lines || "TRANSITION" in lines)
             val processReady = "ENGINE_RUNNING" in lines
             val hooksReady = "ROUTING_PRESENT" in lines
+            val ready = connected && "TRANSITION" !in lines && processReady && hooksReady
             status = when {
-                !installed -> "Initial setup required"
-                r.output.contains("TRANSITION") -> "Updating connection"
-                connected && (!processReady || !hooksReady) -> "Routing active — attention required"
-                connected -> "Active — connection unverified"
-                r.ok -> "Ready to connect"
-                else -> "Unable to verify status"
+                !installed -> R.string.exit_setup_needed
+                "TRANSITION" in lines -> R.string.exit_changing
+                connected && !ready -> R.string.exit_routing_unknown
+                connected -> R.string.active_unverified
+                r.ok -> R.string.exit_ready
+                else -> R.string.exit_status_unknown
             }
+            if (!connected) { preferredId = ""; report = "" }
+            if (ready && watchingHome) probeExit(ticket)
         }
     }
 
@@ -237,11 +321,12 @@ class StudioActivity : ComponentActivity() {
     private fun changeHotspot(next: String) {
         if (busy) return
         busy = true
+        clearSamples()
         core.setHotspot(next) { result ->
             busy = false
+            refresh()
             if (result.ok) {
                 readHotspot()
-                refresh()
                 dialog = "Hotspot mode saved: " + next
             } else dialog = "Hotspot update failed: " + result.output.take(1000)
         }
@@ -262,28 +347,28 @@ class StudioActivity : ComponentActivity() {
     private fun actionProfile(verb: String, item: ProxyEntry) {
         if (busy) return
         busy = true
-        if (verb == "test") { latencies[item.id] = "Testing…"; measurements.remove(item.id) }
+        if (verb == "connect") {
+            clearSamples()
+            report = ""
+        }
+        val ticket = generation
+        if (verb == "test") { manualChecks[item.id] = true; measurements.remove(item.id) }
         core.profile(verb, item.id) { result ->
             busy = false
             when (verb) {
                 "test" -> {
-                    val ms = Regex("LATENCY_MS=([0-9]+)").find(result.output)?.groupValues?.get(1)
-                    latencies[item.id] = if (result.ok && ms != null) ms + " ms" else "Failed"
-                    measurements.remove(item.id)
-                    if (result.ok && ms != null) {
-                        ms.toLongOrNull()?.let { elapsed ->
-                            val exit = Regex("(?m)^EXIT_IP=([0-9a-fA-F:.]+)$").find(result.output)?.groupValues?.get(1)
-                            val cc = Regex("(?m)^EXIT_COUNTRY=([A-Z]{2})$").find(result.output)?.groupValues?.get(1)
-                            measurements[item.id] = ProfileMeasurement(elapsed, exit, cc, System.currentTimeMillis())
-                        }
-                    }
+                    if (ticket != generation || !watchingHome) return@profile
+                    val sample = ExitSample.parse(result)
+                    manualChecks[item.id] = false
+                    if (sample != null) measurements[item.id] = sample
                 }
                 "connect" -> {
-                    if (result.ok) { refresh(); dialog = "Profile applied. Run diagnostics and verify the actual app connection." }
+                    if (result.ok) preferredId = item.id
                     else dialog = "Connection failed: " + result.output.take(1100)
+                    refresh()
                 }
                 "delete", "duplicate" -> {
-                    if (result.ok) { measurements.remove(item.id); latencies.remove(item.id); loadProfiles() } else dialog = result.output.take(1000)
+                    if (result.ok) { measurements.remove(item.id); manualChecks.remove(item.id); loadProfiles() } else dialog = result.output.take(1000)
                 }
             }
         }
@@ -315,8 +400,9 @@ class StudioActivity : ComponentActivity() {
                 form = false
                 editing = null
                 measurements.remove(id)
-                latencies.remove(id)
+                manualChecks.remove(id)
                 loadProfiles()
+                if (connected) refresh()
             } else dialog = "Unable to save: " + r.output.take(900)
         }
     }
@@ -342,7 +428,7 @@ class StudioActivity : ComponentActivity() {
                     Column(Modifier.weight(1f)) {
                         Text("AlSayed Proxy", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = White)
                     }
-                    IconButton(onClick = { tab = 2 }) {
+                    IconButton(onClick = { selectTab(2) }) {
                         Icon(Icons.Rounded.Settings, "Settings", tint = Secondary)
                     }
                 }
@@ -352,7 +438,7 @@ class StudioActivity : ComponentActivity() {
                     tabs.forEachIndexed { i, name ->
                         NavigationBarItem(
                             selected = tab == i,
-                            onClick = { tab = i; if (i == 0) loadProfiles() },
+                            onClick = { selectTab(i) },
                             icon = { Icon(icons[i], name) },
                             label = { Text(name, fontSize = 11.sp) },
                             colors = NavigationBarItemDefaults.colors(
@@ -432,7 +518,13 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun HomeScreen() {
-        val tint = if (connected) Amber else Secondary
+        val sample = exitSample
+        val owner = entries.firstOrNull { it.id == sample?.profileId }
+        val tint = when {
+            sample != null -> Blue
+            connected -> Amber
+            else -> Secondary
+        }
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -444,12 +536,17 @@ class StudioActivity : ComponentActivity() {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.device_proxy), color = White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, modifier = Modifier.weight(1f))
                             Surface(color = Layer2, shape = RoundedCornerShape(30.dp)) {
-                                Text(if (connected) stringResource(R.string.active_unverified) else stringResource(R.string.inactive), color = tint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
+                                Text(stringResource(when {
+                                    sample != null -> R.string.exit_active
+                                    checkingExit -> R.string.testing
+                                    connected -> R.string.active_unverified
+                                    else -> R.string.inactive
+                                }), color = tint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
                             }
                         }
                         Spacer(Modifier.height(20.dp))
                         Box(Modifier.size(132.dp).clip(CircleShape).background(Layer2)
-                            .border(2.dp, if (connected) Amber else Blue, CircleShape)
+                            .border(2.dp, if (connected) tint else Blue, CircleShape)
                             .clickable(enabled = installed && !busy) {
                                 ask(getString(if (connected) R.string.confirm_stop else R.string.confirm_start)) {
                                     operate(if (connected) "stop" else "start") { refresh() }
@@ -457,14 +554,24 @@ class StudioActivity : ComponentActivity() {
                             }, contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (busy) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 3.dp)
-                                else Icon(Icons.Rounded.PowerSettingsNew, null, tint = if (connected) Amber else Blue, modifier = Modifier.size(45.dp))
+                                else Icon(Icons.Rounded.PowerSettingsNew, null, tint = if (connected) tint else Blue, modifier = Modifier.size(45.dp))
                                 Spacer(Modifier.height(6.dp))
                                 Text(stringResource(if (connected) R.string.disconnect else R.string.connect), color = White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        Text(status, fontSize = 15.sp, color = White, textAlign = TextAlign.Center)
-                        Text(stringResource(R.string.verification_note), color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
+                        when {
+                            sample != null -> {
+                                if (owner != null) Text(owner.name, color = White, fontWeight = FontWeight.SemiBold)
+                                else ExitDetails(sample)
+                                Text(stringResource(R.string.exit_verified), color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
+                            }
+                            checkingExit -> Text(stringResource(R.string.exit_checking), color = Secondary)
+                            exitFailed -> TextButton(onClick = { refresh() }, enabled = !busy) {
+                                Text(stringResource(R.string.exit_retry))
+                            }
+                            else -> Text(stringResource(status), fontSize = 15.sp, color = White, textAlign = TextAlign.Center)
+                        }
                         if (!installed) Button(onClick = { beginSetup() }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 13.dp)) {
                             Text(stringResource(R.string.setup_install))
                         }
@@ -547,9 +654,29 @@ class StudioActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun ExitDetails(sample: ExitSample) {
+        val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+        Text(sample.exitIp, color = White, fontSize = 14.sp,
+            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr))
+        Text(sample.location(locale) ?: stringResource(R.string.location_unavailable),
+            color = Secondary, fontSize = 13.sp)
+        val tone = when {
+            sample.latencyMs < 250 -> Blue
+            sample.latencyMs < 800 -> Amber
+            else -> Coral
+        }
+        Text(stringResource(R.string.latency_value, sample.latencyMs), color = tone, fontSize = 13.sp)
+        Text(stringResource(R.string.last_test, DateFormat.getTimeInstance(DateFormat.MEDIUM, locale)
+            .format(Date(sample.measuredAt))), color = Secondary, fontSize = 11.sp)
+    }
+
+    @Composable
     private fun ProfileCard(item: ProxyEntry) {
+        val live = exitSample?.takeIf { it.profileId == item.id }
+        val measured = live ?: measurements[item.id]
         var menu by remember { mutableStateOf(false) }
         Card(Modifier.fillMaxWidth().animateContentSize(),
+            border = if (live != null) androidx.compose.foundation.BorderStroke(1.dp, Blue) else null,
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = Layer)) {
             Column(Modifier.padding(17.dp)) {
@@ -562,14 +689,13 @@ class StudioActivity : ComponentActivity() {
                     Column(Modifier.weight(1f)) {
                         Text(item.name, color = White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                         Spacer(Modifier.height(4.dp))
-                        val measured = measurements[item.id]
-                        if (measured?.exitIp != null) {
-                            Text(measured.exitIp, color = White, fontSize = 13.sp,
-                                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr))
-                            val cc = measured.countryCode
-                            val location = cc?.let { Locale("", it).getDisplayCountry(Locale.getDefault()) }
-                            Text(location ?: stringResource(R.string.location_unavailable), color = Secondary, fontSize = 12.sp)
-                        } else Text(stringResource(R.string.no_exit_measurement), color = Secondary, fontSize = 12.sp)
+                        if (live != null) Text(stringResource(R.string.exit_active), color = Blue, fontSize = 12.sp)
+                        when {
+                            measured != null -> ExitDetails(measured)
+                            manualChecks[item.id] == true -> Text(stringResource(R.string.testing), color = Secondary)
+                            manualChecks[item.id] == false -> Text(stringResource(R.string.test_failed), color = Coral)
+                            else -> Text(stringResource(R.string.no_exit_measurement), color = Secondary, fontSize = 12.sp)
+                        }
                     }
                     Box {
                         IconButton(onClick = { menu = true }) {
@@ -595,8 +721,8 @@ class StudioActivity : ComponentActivity() {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(
-                        onClick = { actionProfile("test", item) },
-                        enabled = !busy, modifier = Modifier.weight(1f),
+                        onClick = { if (live != null) refresh() else actionProfile("test", item) },
+                        enabled = !busy && !checkingExit, modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) { Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(R.string.profile_test)) }
                     Button(
@@ -606,20 +732,6 @@ class StudioActivity : ComponentActivity() {
                         enabled = !busy, modifier = Modifier.weight(1.2f),
                         shape = RoundedCornerShape(14.dp)
                     ) { Icon(Icons.Rounded.PowerSettingsNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(R.string.connect)) }
-                }
-                AnimatedVisibility(latencies[item.id] != null) {
-                    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        val measurement = measurements[item.id]
-                        if (measurement != null) {
-                            val tone = when {
-                                measurement.latencyMs < 250 -> Mint
-                                measurement.latencyMs < 800 -> Amber
-                                else -> Coral
-                            }
-                            Text(stringResource(R.string.latency_value, measurement.latencyMs), color = tone, fontWeight = FontWeight.SemiBold)
-                            Text(stringResource(R.string.last_test, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(measurement.measuredAt))), color = Secondary, fontSize = 11.sp)
-                        } else Text(if (latencies[item.id] == "Testing…") stringResource(R.string.testing) else stringResource(R.string.test_failed), color = Secondary, fontSize = 12.sp)
-                    }
                 }
             }
         }
