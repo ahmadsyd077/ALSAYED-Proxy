@@ -23,6 +23,12 @@ case "${0##*/}" in
    *) exit 9;;
   esac;;
  iptables|ip6tables)
+  if [ "$*" = '-t mangle -S ASPT_IN' ]; then
+   [ ! -e "$T/unknown" ] || exit 1
+   echo '-N ASPT_IN'
+   if [ -e "$T/tethered" ]; then echo '-A ASPT_IN -j ASPT_HOTSPOT'; fi
+   exit 0
+  fi
   case " $* " in *' -C '*) ;; *) touch "$T/mutation"; exit 92;; esac
   case "$*" in *ASPT_KILL*) [ ! -f "$T/no-guard" ];; *ASPT_HOT_FWD*) [ ! -f "$T/no-hot-guard" ];; esac;;
  ip)
@@ -64,6 +70,7 @@ expect() {
 }
 expect offline WAIT
 expect check DEAD
+expect observe DEAD
 [ ! -e "$T/probes" ]
 touch "$T/no-guard"
 expect recover UNSAFE
@@ -101,3 +108,53 @@ expect check CANCELLED
 [ ! -e "$T/mutation" ]
 [ "$(cat "$T/config.json")" = fixture-secret ]
 echo 'PASS: no direct fallback, one restart, locked, guard, hotspot, cancellation, outage and recovery'
+
+# Explicit notification disconnect is valid only for the displayed session.
+rm "$T/revoke"
+echo fixture-token > "$T/permit"
+p=$(cat "$T/pid")
+awk 'BEGIN{for(i=1;i<22;i++)printf "0 ";print 1220}' > "$T/proc/$p/stat"
+cat > "$T/tool.sh" <<'MOCK'
+[ "$1" = stop ] && [ "$ASPT_LOCKED" = 1 ] || exit 1
+if flock -n "$T/operation.lock" true; then exit 1; fi
+echo stop >> "$T/actions"
+rm "$T/active"
+MOCK
+cat > "$T/bridge" <<'MOCK'
+[ "$1" = active-test ] || exit 1
+printf 'SAMPLE_SESSION=%s:1220\nEXIT_IP=203.0.113.9\nLATENCY_MS=95\n' "$(cat "$T/pid")"
+MOCK
+notice() {
+ sh -s -- observe "$T/permit" fixture-token "$T/bridge" < "$T/check" > "$T/out"
+ grep -Fxq "SESSION=$p:1220" "$T/out"
+ grep -Fxq RECOVERY=OK "$T/out"
+ grep -Fxq EXIT_IP=203.0.113.9 "$T/out"
+ if grep -q 'fixture-secret' "$T/out"; then exit 1; fi
+}
+press() {
+ actual=$(sh -s -- disconnect "$T/permit" fixture-token "$1" < "$T/check")
+ [ "$actual" = "RECOVERY=$2" ] || { echo "Disconnect: $actual, wanted $2"; exit 1; }
+}
+notice
+if grep -q CAN_STOP "$T/out"; then exit 1; fi
+press "$p:1220" SHARED
+echo direct > "$T/hotspot-mode"
+touch "$T/tethered"
+press "$p:1220" SHARED
+rm "$T/tethered"
+touch "$T/unknown"
+press "$p:1220" SHARED
+rm "$T/unknown"
+notice
+grep -Fxq CAN_STOP=1 "$T/out"
+press "$p:1200" STALE
+( flock -n 8; press "$p:1220" BUSY ) 8>>"$T/operation.lock"
+echo changed > "$T/permit"
+press "$p:1220" CANCELLED
+[ ! -e "$T/actions" ]
+echo fixture-token > "$T/permit"
+press "$p:1220" STOPPED
+press "$p:1220" OFF
+[ "$(cat "$T/actions")" = stop ]
+[ ! -e "$T/mutation" ]
+echo 'PASS: observer, shared hotspot guard, stale action, lock, revoked token and single disconnect'

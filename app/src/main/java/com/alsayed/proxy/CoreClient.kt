@@ -83,7 +83,7 @@ class CoreClient(private val context: Context) {
         execute("sh '$base/tool.sh' " + verb, seconds = if (verb == "check") 120 else 90, callback = done)
     }
 
-    private fun bridgePath(): String {
+    internal fun bridgePath(): String {
         val file = File(context.filesDir, "profile-bridge-v2.sh")
         // A background probe may still be reading the previous script.
         val tmp = File.createTempFile("profile-", ".tmp", context.filesDir)

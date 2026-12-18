@@ -10,7 +10,9 @@ internal data class ExitSample(
     val countryCode: String?,
     val latencyMs: Long,
     val measuredAt: Long,
-    val profileId: String?
+    val profileId: String?,
+    val profileName: String?,
+    val sessionKey: String?
 ) {
     fun location(locale: Locale): String? {
         val code = countryCode ?: return null
@@ -34,7 +36,9 @@ internal data class ExitSample(
             val ms = field("LATENCY_MS")?.toLongOrNull()?.takeIf { it in 0L..30_000L } ?: return null
             val code = field("EXIT_COUNTRY")?.takeIf { it in countries }
             val id = field("ACTIVE_PROFILE")?.takeIf { it.matches(Regex("[0-9a-f]{24}")) }
-            return ExitSample(ip, code, ms, System.currentTimeMillis(), id)
+            val name = field("PROFILE_NAME")?.takeIf { id != null && it.matches(Regex("[a-zA-Z0-9._ -]{1,64}")) }
+            val session = field("SAMPLE_SESSION")?.takeIf { it.matches(Regex("[0-9]+:[0-9]+")) }
+            return ExitSample(ip, code, ms, System.currentTimeMillis(), id, name, session)
         }
     }
 }

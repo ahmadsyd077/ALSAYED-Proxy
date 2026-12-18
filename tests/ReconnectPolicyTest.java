@@ -30,6 +30,15 @@ public class ReconnectPolicyTest {
         p.reset(true);
         assert p.accept("CANCELLED", .5) == -1;
         assert p.accept("OK", .5) == -1 && p.mode()==null;
+        p.reset(true);
+        p.accept("DEAD", .5, true);
+        assert p.mode(false).equals("observe");
+        assert p.accept("DEAD", .5, false) == 180000;
+        assert p.state() == ReconnectPolicy.State.FAILED;
+        assert p.mode(false).equals("observe");
+        assert p.accept("OK", .5, false) == 180000;
+        assert p.state() == ReconnectPolicy.State.ONLINE;
+        assert p.accept("OFF", .5, false) == -1 && p.mode(false) == null;
         System.out.println("PASS: disabled, offline, recovery, jitter, limits, manual stop and cancellation");
     }
 }

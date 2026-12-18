@@ -111,4 +111,11 @@
     <string name="rc_failed">فشل الاتصال</string>
     <string name="rc_unavailable">تعذّرت المراقبة في الخلفية. أعد فتح التطبيق للمحاولة مجددًا.</string>
     <string name="rc_no_direct">لن يتحوّل التطبيق تلقائيًا إلى اتصال مباشر.</string>
+    <string name="notice_app">AlSayed Proxy</string>
+    <string name="notice_title">إشعارات الاتصال</string>
+    <string name="notice_desc">عرض البروفايل وعنوان الخروج والدولة ومدة الاتصال وزمن استجابة HTTPS.</string>
+    <string name="notice_permission">السماح بالإشعارات من إعدادات النظام</string>
+    <string name="notice_minimal">يستمر إشعار الخدمة المختصر ما دامت إعادة الاتصال التلقائي مفعّلة.</string>
+    <string name="notice_open">فتح التطبيق</string>
+    <string name="notice_stop_blocked">تعذّر الفصل بأمان. راجع الاتصال ونقطة البث في التطبيق.</string>
 </resources>

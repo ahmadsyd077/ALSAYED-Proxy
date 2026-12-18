@@ -1,9 +1,7 @@
 package com.alsayed.proxy
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -37,7 +35,47 @@ class ReconnectService : Service() {
         private const val PAUSED = "manual-stop"
         private fun prefs(c: Context) = c.getSharedPreferences("alsayed-ui", Context.MODE_PRIVATE)
         private fun permit(c: Context) = File(c.noBackupFilesDir, "recovery-session")
-        private fun allowed(c: Context) = enabled(c) && !prefs(c).getBoolean(PAUSED, false)
+        private const val DETAILS = "connection-details"
+        fun wantsDetails(c: Context) = prefs(c).getBoolean(DETAILS, true)
+        fun canNotify(c: Context): Boolean {
+            val manager = c.getSystemService(NotificationManager::class.java) ?: return false
+            return manager.areNotificationsEnabled() &&
+                manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
+        private fun detailed(c: Context) = wantsDetails(c) && canNotify(c)
+        fun monitoring(c: Context) = enabled(c) || detailed(c)
+        private fun allowed(c: Context) = monitoring(c) && !prefs(c).getBoolean(PAUSED, false)
+        internal var deviceStopped by mutableStateOf(0)
+            private set
+        private var preferredId = ""
+
+        fun configureDetails(c: Context, show: Boolean, active: Boolean) {
+            prefs(c).edit().putBoolean(DETAILS, show).apply()
+            reconcile(c, active)
+        }
+
+        fun reconcile(c: Context, active: Boolean) {
+            if (!allowed(c)) {
+                if (instance != null) stop(c)
+            } else if (instance != null) {
+                instance?.reset()
+            } else if (active) observe(c)
+        }
+
+        fun returnedFromPanel(c: Context, active: Boolean) {
+            preferredId = ""
+            if (!active) {
+                if (instance != null && !connecting) stop(c)
+            } else instance?.reset()
+        }
+
+        internal fun onHomeSample(sample: ExitSample) {
+            val service = instance ?: return
+            val current = service.notice ?: return
+            if (!current.detailed || current.session == null || sample.sessionKey != current.session ||
+                current.state != State.ONLINE || service.stopping) return
+            service.publish(current.copy(sample = sample))
+        }
         fun enabled(c: Context) = prefs(c).getBoolean(ENABLED, false)
         internal var state by mutableStateOf(State.OFF)
             private set
@@ -46,11 +84,11 @@ class ReconnectService : Service() {
 
         fun configure(c: Context, enabled: Boolean, active: Boolean) {
             prefs(c).edit().putBoolean(ENABLED, enabled).remove(PAUSED).apply()
-            if (!enabled) stop(c) else if (active) observe(c)
+            reconcile(c, active)
         }
 
         fun manualStop(c: Context) {
-            if (!enabled(c)) return
+            if (!monitoring(c) && instance == null) return
             prefs(c).edit().putBoolean(PAUSED, true).apply()
             stop(c)
         }
@@ -65,13 +103,14 @@ class ReconnectService : Service() {
 
         // Start from a visible user action even if the actual connect takes a while.
         fun beforeConnect(c: Context) {
-            if (!enabled(c)) return
             prefs(c).edit().remove(PAUSED).apply()
+            if (!monitoring(c)) return
             connecting = true
             instance?.reset() ?: observe(c)
         }
 
-        fun afterConnect() {
+        fun afterConnect(id: String = "") {
+            preferredId = id.takeIf { it.matches(Regex("[a-f0-9]{24}")) }.orEmpty()
             connecting = false
             instance?.reset()
         }
@@ -95,6 +134,8 @@ class ReconnectService : Service() {
     private var current: Network? = null
     private var subscribed = false
     private var token = ""
+    private var notice: ConnectionNotice? = null
+    private var stopping = false
     private var running = false
     private var pending = false
     private val tick = Runnable { checkSession() }
@@ -110,10 +151,16 @@ class ReconnectService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        notifications.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.rc_title),
+        if (intent?.action == ConnectionNotice.STOP) {
+            if (instance !== this) { stopSelf(startId); return START_NOT_STICKY }
+            disconnect(intent.getStringExtra(ConnectionNotice.SESSION))
+            return START_STICKY
+        }
+        notifications.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.notice_title),
             NotificationManager.IMPORTANCE_LOW))
         try {
-            startForeground(ID, notification(if (connecting) State.CONNECTING else State.CHECKING))
+            val start = if (connecting) State.CONNECTING else State.CHECKING
+            startForeground(ID, ConnectionNotice(start, detailed(this), null, false, null).build(this, CHANNEL))
         } catch (_: RuntimeException) {
             state = State.UNAVAILABLE
             stopSelf()
@@ -129,21 +176,40 @@ class ReconnectService : Service() {
         return START_STICKY
     }
 
-    private fun notification(value: State): Notification {
-        val open = PendingIntent.getActivity(this, 0,
-            Intent(this, StudioActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_alsayed)
-            .setContentTitle(getString(R.string.rc_title)).setContentText(getString(value.label))
-            .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true).build()
+    private fun publish(value: State) = publish(ConnectionNotice(value, detailed(this), null, false, null))
+
+    private fun publish(next: ConnectionNotice) {
+        val previous = notice
+        if (previous != null && previous.copy(sample = previous.sample?.copy(
+                measuredAt = next.sample?.measuredAt ?: 0L)) == next) return
+        notice = next
+        state = next.state
+        if (notifications.areNotificationsEnabled()) {
+            try { notifications.notify(ID, next.build(this, CHANNEL)) }
+            catch (_: SecurityException) { /* Permission changed during the update. */ }
+        }
     }
 
-    private fun publish(value: State) {
-        if (state == value) return
-        state = value
-        if (notifications.areNotificationsEnabled()) {
-            try { notifications.notify(ID, notification(value)) }
-            catch (_: SecurityException) { /* Permission changed during the update. */ }
+    private fun disconnect(key: String?) {
+        val displayed = notice ?: return
+        if (key == null || displayed.session != key || !displayed.stoppable || !detailed(this) ||
+            !allowed(this) || stopping || connecting || token.isEmpty()) return
+        stopping = true
+        handler.removeCallbacks(tick)
+        val request = token
+        publish(State.CHECKING)
+        core.execute("sh -s -- disconnect '${permit(this).absolutePath}' $request $key",
+            stdin = script, seconds = 35) { reply ->
+            stopping = false
+            if (instance !== this || token != request) return@execute
+            if (reply.ok && "RECOVERY=STOPPED" in reply.output.lines()) {
+                manualStop(this)
+                deviceStopped++
+            } else {
+                android.widget.Toast.makeText(this, R.string.notice_stop_blocked,
+                    android.widget.Toast.LENGTH_SHORT).show()
+                reset()
+            }
         }
     }
 
@@ -155,7 +221,7 @@ class ReconnectService : Service() {
     }
 
     private fun reset() {
-        if (instance !== this || !allowed(this)) return
+        if (instance !== this || !allowed(this) || stopping) return
         cancel()
         if (connecting) { publish(State.CONNECTING); return }
         token = UUID.randomUUID().toString()
@@ -172,33 +238,47 @@ class ReconnectService : Service() {
     }
 
     private fun checkSession() {
-        if (!allowed(this) || token.isEmpty() || connecting) return
+        if (!allowed(this)) { cancel(); stopSelf(); return }
+        if (token.isEmpty() || connecting || stopping) return
         if (running) { pending = true; return }
         if (!subscribed && current != network?.activeNetwork) {
             current = network?.activeNetwork
             reset()
             return
         }
-        val mode = policy.mode() ?: return
+        val auto = enabled(this)
+        val mode = policy.mode(auto) ?: return
+        val details = detailed(this)
+        val extra = if (details && mode != "offline") {
+            try { " '${core.bridgePath()}' '$preferredId'" } catch (_: Exception) { "" }
+        } else ""
         running = true
         val request = token
-        val command = "sh -s -- $mode '${permit(this).absolutePath}' $request"
-        core.execute(command, stdin = script, seconds = 35) { reply ->
+        val command = "sh -s -- $mode '${permit(this).absolutePath}' $request$extra"
+        core.execute(command, stdin = script, seconds = if (details) 55 else 35) { reply ->
             running = false
-            if (instance !== this || !allowed(this) || token.isEmpty()) return@execute
+            if (instance !== this || token.isEmpty() || stopping) return@execute
+            if (!allowed(this)) { cancel(); stopSelf(); return@execute }
             if (request != token) {
                 if (pending) { pending = false; checkSession() }
                 return@execute
             }
             val outcome = if (reply.ok) reply.output.lineSequence()
                 .singleOrNull { it.startsWith("RECOVERY=") }?.substringAfter('=') else null
-            val delay = policy.accept(outcome ?: "RETRY", Math.random())
+            val delay = policy.accept(outcome ?: "RETRY", Math.random(), auto)
             if (delay < 0) {
+                if (outcome == "OFF") deviceStopped++
                 state = State.OFF
                 cancel()
                 stopSelf()
             } else {
-                publish(policy.state())
+                val info = details && detailed(this) && reply.ok && outcome in listOf("OK", "RETRY")
+                val key = if (info) Regex("(?m)^SESSION=([0-9]{1,10}:[0-9]{1,18})$")
+                    .find(reply.output)?.groupValues?.get(1) else null
+                val sample = if (key != null && outcome == "OK") ExitSample.parse(reply)
+                    ?.takeIf { it.sessionKey == key } else null
+                val canStop = key != null && "CAN_STOP=1" in reply.output.lines()
+                publish(ConnectionNotice(policy.state(), details && detailed(this), key, canStop, sample))
                 handler.postDelayed(tick, delay)
             }
         }
@@ -208,6 +288,7 @@ class ReconnectService : Service() {
         if (instance === this) {
             cancel()
             instance = null
+            notice = null
             if (state != State.UNAVAILABLE) state = State.OFF
         }
         if (subscribed) network?.unregisterNetworkCallback(changes)

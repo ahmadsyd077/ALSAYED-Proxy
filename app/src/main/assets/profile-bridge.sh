@@ -145,6 +145,15 @@ case "${1:-}" in
    now=$(active_proxy) || exit 1
    [ "$now" = "$raw" ] || exit 1
    printf 'ACTIVE_PROFILE=%s\n' "$owner"
+   ticks=$(awk 'NR==1 {print $22}' "/proc/$pid/stat" 2>/dev/null) || ticks=
+   case "$ticks" in ''|*[!0-9]*) ;; *) printf 'SAMPLE_SESSION=%s:%s\n' "$pid" "$ticks";; esac
+   if [ -n "$owner" ]; then
+    # Only the validated display name may leave the profile store.
+    name=$(sed -n '1p' "$P/$owner.profile" 2>/dev/null) || name=
+    case "$name" in ''|*[!a-zA-Z0-9._\ -]*) ;; *)
+     if [ "${#name}" -le 64 ]; then printf 'PROFILE_NAME=%s\n' "$name"; fi;;
+    esac
+   fi
   fi
   printf '%s\n' "$trace" | awk '
    /^ASPT_TIME=[0-9]+[.][0-9]+$/ {sub(/^ASPT_TIME=/,"");printf "LATENCY_MS=%.0f\n",$0*1000; ok++}

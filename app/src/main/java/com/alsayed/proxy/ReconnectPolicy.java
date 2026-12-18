@@ -22,6 +22,25 @@ final class ReconnectPolicy {
         return dead ? "recover" : "check";
     }
 
+    // A notification-only session must never request an engine restart or
+    // run the reconnect retry loop, even when toggled during a pending retry.
+    String mode(boolean reconnect) {
+        String next = mode();
+        if (reconnect || next == null || next.equals("offline")) return next;
+        return "observe";
+    }
+
+    long accept(String result, double random, boolean reconnect) {
+        if (!reconnect && state != State.OFF && !result.equals("OK") && !result.equals("WAIT")
+                && !result.equals("CANCELLED") && !result.equals("OFF")) {
+            dead = false;
+            failures = 0;
+            state = State.FAILED;
+            return 180_000;
+        }
+        return accept(result, random);
+    }
+
     // Only a previously observed missing PID permits a recovery attempt.
     long accept(String result, double random) {
         if (state == State.OFF) return -1;

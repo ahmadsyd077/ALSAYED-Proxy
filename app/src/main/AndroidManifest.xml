@@ -20,7 +20,7 @@
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled monitoring and recovery of an active on-device rooted proxy session across network changes." />
+                android:value="User-visible status, disconnect controls and optional recovery for an active rooted device proxy session." />
         </service>
         <activity android:name=".NetworkAuditActivity" android:exported="false" />
         <activity android:name=".WebPanelActivity" android:exported="false" />

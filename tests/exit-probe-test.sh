@@ -60,6 +60,7 @@ reject() {
 }
 run active-test "$b"
 expect "ACTIVE_PROFILE=$a"
+expect "PROFILE_NAME=A"
 expect 'LATENCY_MS=84'
 expect 'EXIT_IP=203.0.113.10'
 expect 'EXIT_COUNTRY=US'
@@ -72,6 +73,7 @@ cmp "$T/config.json" "$T/original"
 cp "$T/profiles/$a.profile" "$T/profiles/$b.profile"
 run active-test
 expect 'ACTIVE_PROFILE='
+if grep -q PROFILE_NAME= "$T/out"; then exit 1; fi
 run active-test "$b"
 expect "ACTIVE_PROFILE=$b"
 rm "$T/profiles/"*.profile

@@ -117,17 +117,40 @@ class StudioActivity : ComponentActivity() {
     private var connected by mutableStateOf(false)
     private var installed by mutableStateOf(false)
     private var autoReconnect by mutableStateOf(false)
+    private var showDetails by mutableStateOf(false)
+    private var canNotify by mutableStateOf(false)
     private val notificationPermission = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { /* Monitoring can continue if notification display is declined. */ }
+    ) { syncNoticePermission() }
+
+    private fun syncNoticePermission() {
+        val allowed = ReconnectService.canNotify(this)
+        if (allowed != canNotify) {
+            canNotify = allowed
+            ReconnectService.reconcile(this, connected)
+        }
+    }
+
+    private fun requestNoticePermission(explicit: Boolean) {
+        if (Build.VERSION.SDK_INT < 33 || isFinishing || isDestroyed ||
+            !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("alsayed-ui", MODE_PRIVATE)
+        if (!explicit && prefs.getBoolean("notice-requested", false)) return
+        prefs.edit().putBoolean("notice-requested", true).apply()
+        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun configureNotice(show: Boolean) {
+        showDetails = show
+        ReconnectService.configureDetails(this, show, connected)
+        if (show) requestNoticePermission(true)
+    }
 
     private fun configureRecovery(enable: Boolean) {
         autoReconnect = enable
         ReconnectService.configure(this, enable, connected)
-        if (enable && Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        }
+        if (enable) requestNoticePermission(true)
         if (!enable) refresh()
     }
 
@@ -141,6 +164,7 @@ class StudioActivity : ComponentActivity() {
     private var confirm by mutableStateOf<(() -> Unit)?>(null)
     private val manualChecks = mutableStateMapOf<String, Boolean>()
     private var returningFromWeb = false
+    private var refreshPanelNotice = false
     private var appearance by mutableStateOf("system")
     private val measurements = mutableStateMapOf<String, ExitSample>()
     private var setupVisible by mutableStateOf(false)
@@ -154,6 +178,8 @@ class StudioActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         core = CoreClient(this)
         autoReconnect = ReconnectService.enabled(this)
+        showDetails = ReconnectService.wantsDetails(this)
+        canNotify = ReconnectService.canNotify(this)
         appearance = getSharedPreferences("alsayed-ui", MODE_PRIVATE).getString("appearance", "system")?.takeIf { it in listOf("system", "light", "dark") } ?: "system"
         setContent {
             val dark = when (appearance) {
@@ -250,8 +276,18 @@ class StudioActivity : ComponentActivity() {
         if (next == 0) enterHome() else leaveHome()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ConnectionNotice.OPEN) {
+            tab = 0
+            if (watchingHome && !busy) refresh()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        syncNoticePermission()
+        if (returningFromWeb) refreshPanelNotice = true
         if (tab == 0) enterHome()
         else if (returningFromWeb) {
             refresh()
@@ -278,6 +314,7 @@ class StudioActivity : ComponentActivity() {
             checkingExit = false
             val sample = ExitSample.parse(result)
             exitSample = sample
+            if (sample != null) ReconnectService.onHomeSample(sample)
             exitFailed = sample == null
             // Rotation has no Android callback when only the upstream IP changes.
             mainHandler.postDelayed(rotationCheck, 30 * 60_000L)
@@ -327,8 +364,13 @@ class StudioActivity : ComponentActivity() {
                 else -> R.string.exit_status_unknown
             }
             if (!connected) { preferredId = ""; report = "" }
-            if (connected && autoReconnect && !busy && !isFinishing &&
+            if (refreshPanelNotice && r.ok && !busy) {
+                refreshPanelNotice = false
+                ReconnectService.returnedFromPanel(this, connected)
+            }
+            if (connected && !busy && !isFinishing &&
                 lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                if (showDetails && !canNotify) requestNoticePermission(false)
                 ReconnectService.observe(this)
             }
             if (ready && watchingHome) probeExit(ticket)
@@ -390,7 +432,7 @@ class StudioActivity : ComponentActivity() {
                     if (sample != null) measurements[item.id] = sample
                 }
                 "connect" -> {
-                    ReconnectService.afterConnect()
+                    ReconnectService.afterConnect(if (result.ok) item.id else "")
                     if (result.ok) preferredId = item.id
                     else dialog = "Connection failed: " + result.output.take(1100)
                     refresh()
@@ -546,7 +588,13 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun HomeScreen() {
-        val recovery = if (autoReconnect) ReconnectService.state else Recovery.OFF
+        val stopVersion = ReconnectService.deviceStopped
+        var seenStop by remember { mutableIntStateOf(stopVersion) }
+        LaunchedEffect(stopVersion) {
+            if (seenStop != stopVersion && watchingHome) refresh()
+            seenStop = stopVersion
+        }
+        val recovery = if (autoReconnect || (showDetails && canNotify)) ReconnectService.state else Recovery.OFF
         val interrupted = recovery == Recovery.FAILED || recovery == Recovery.WAITING || recovery == Recovery.RETRYING
         var needsRefresh by remember { mutableStateOf(false) }
         LaunchedEffect(recovery) {
@@ -835,6 +883,27 @@ class StudioActivity : ComponentActivity() {
                     val label = stringResource(R.string.rc_title)
                     Switch(checked = autoReconnect, enabled = !busy, onCheckedChange = { configureRecovery(it) },
                         modifier = Modifier.semantics { contentDescription = label })
+                }
+            }
+            Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    val title = stringResource(R.string.notice_title)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(title, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.notice_desc), color = Secondary, fontSize = 13.sp)
+                        }
+                        Switch(checked = showDetails, enabled = !busy, onCheckedChange = { configureNotice(it) },
+                            modifier = Modifier.semantics { contentDescription = title })
+                    }
+                    if (showDetails && !canNotify) {
+                        TextButton(onClick = {
+                            startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                        }) { Text(stringResource(R.string.notice_permission)) }
+                    } else if (!showDetails && autoReconnect) {
+                        Text(stringResource(R.string.notice_minimal), color = Secondary, fontSize = 12.sp)
+                    }
                 }
             }
             Text(stringResource(R.string.group_appearance), color = Blue, fontWeight = FontWeight.SemiBold)

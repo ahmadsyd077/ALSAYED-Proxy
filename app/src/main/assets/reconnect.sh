@@ -21,7 +21,7 @@ session() {
  [ -f "$B/active" ] || result OFF
 }
 [ "$(id -u)" = 0 ] || result UNSAFE
-case "$mode" in offline|check|recover) ;; *) result UNSAFE;; esac
+case "$mode" in offline|check|recover|observe|disconnect) ;; *) result UNSAFE;; esac
 session
 [ "$mode" != offline ] || result WAIT
 [ -x "$BB" ] && [ -x "$BIN" ] && [ -s "$CFG" ] || result UNSAFE
@@ -30,6 +30,36 @@ read_pid() {
  case "$p" in ''|*[!0-9]*) result UNSAFE;; esac
  [ "$p" -gt 1 ] 2>/dev/null || result UNSAFE
 }
+session_key() {
+ [ "$(readlink "/proc/$p/exe")" = "$BIN" ] || return 1
+ ticks=$(awk 'NR==1 {print $22}' "/proc/$p/stat") || return 1
+ case "$ticks" in ''|*[!0-9]*) return 1;; esac
+ printf '%s:%s' "$p" "$ticks"
+}
+phone_only() {
+ if [ -e "$B/hotspot-mode" ]; then
+  [ "$(cat "$B/hotspot-mode")" = direct ] || return 1
+ fi
+ hooks=$(iptables -t mangle -S ASPT_IN) || return 1
+ case "$hooks" in *ASPT_HOTSPOT*|'') return 1;; esac
+}
+# Only a current, explicit notification action enters this branch. Recheck
+# ownership and tethering under the same lock used by the v7 controller.
+if [ "$mode" = disconnect ]; then
+ exec 9>>"$B/operation.lock"
+ "$BB" flock -n 9 || result BUSY
+ session
+ read_pid
+ key=$(session_key 2>/dev/null) || result STALE
+ [ "$key" = "${4:-}" ] || result STALE
+ phone_only 2>/dev/null || result SHARED
+ session
+ ASPT_LOCKED=1 sh "$B/tool.sh" stop </dev/null >/dev/null 2>&1 || result UNSAFE
+ [ ! -f "$B/active" ] || result UNSAFE
+ result STOPPED
+fi
+bridge=${4:-}
+preferred=${5:-}
 routing_ok() {
  iptables -t mangle -C OUTPUT -j ASPT_OUT &&
  iptables -t mangle -C PREROUTING -j ASPT_IN &&
@@ -102,12 +132,26 @@ check_session() {
  fi
  listening || result UNSAFE
  session
- if ! probe https://1.1.1.1/cdn-cgi/trace; then
+ details=
+ if [ -n "$bridge" ]; then
+  key=$(session_key) || result UNSAFE
+  printf 'SESSION=%s\n' "$key"
+  if phone_only; then echo CAN_STOP=1; fi
+  # Reuse the profile HTTPS request instead of also contacting the trace
+  # endpoint via tools fetch. No additional socket or local proxy is created.
+  if ! details=$(sh "$bridge" active-test "$preferred"); then
+   details=
+   session
+   probe https://www.google.com/generate_204 || result RETRY
+  fi
+  [ "$(session_key)" = "$key" ] || result BUSY
+ elif ! probe https://1.1.1.1/cdn-cgi/trace; then
   session
   probe https://www.google.com/generate_204 || result RETRY
  fi
  session
  [ "$(cat "$B/pid")" = "$p" ] && listening && routing_ok || result RETRY
+ if [ -n "$details" ]; then printf '%s\n' "$details"; fi
  result OK
 }
 check_session 2>/dev/null
