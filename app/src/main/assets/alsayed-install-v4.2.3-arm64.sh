@@ -5,7 +5,7 @@ export PATH=/data/adb/ksu/bin:/system/bin:/system/xbin
 B=/data/adb/alsayed-proxy
 BB=$B/bin/busybox
 [ "$(id -u)" = 0 ] || { echo 'Root required'; exit 1; }
-# ALSAYED Proxy Manager v4.2.3 FINAL ARM64 v7 (sequential DNS + connection timeout fixes)
+# ALSAYED Proxy Manager v4.2.3 FINAL ARM64 v7 (Google DNS)
 # Reuse an existing project directory instead of refusing installation.
 # Keep existing user data; replace only installer-managed files below.
 mkdir -p -m 700 "$B"
@@ -152,7 +152,7 @@ for h in $hosts; do
  case "$seen" in *" $h "*) continue;; esac
  seen="$seen$h "
  ip=
- for dns in 1.1.1.1 8.8.8.8 system; do
+ for dns in 8.8.8.8 8.8.4.4 system; do
   echo "Resolving $h via $dns (direct nslookup)..." >&2
   if [ "$dns" = system ]; then
    answer=$("$BB" nslookup "$h" 2>/dev/null) || answer=
@@ -164,8 +164,8 @@ for h in $hosts; do
  done
  if [ -z "$ip" ]; then
   echo "Trying HTTPS DNS for $h..." >&2
-  for resolver in 1.1.1.1 1.0.0.1; do
-   response=$("$REAL" -q --noproxy '*' --resolve "cloudflare-dns.com:443:$resolver" -fsS --connect-timeout 15 --max-time 25 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$h&type=A" 2>/dev/null) || response=
+  for resolver in 8.8.8.8 8.8.4.4; do
+   response=$("$REAL" -q --noproxy '*' --resolve "dns.google:443:$resolver" -fsS --connect-timeout 15 --max-time 25 -H 'accept: application/dns-json' "https://dns.google/resolve?name=$h&type=A" 2>/dev/null) || response=
    ip=$(printf '%s' "$response" | tr ',' '\n' | grep -oE '"data"[[:space:]]*:[[:space:]]*"[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+"' | head -n 1 | sed -E 's/.*"([0-9.]+)"/\1/')
    case "$ip" in ''|*[!0-9.]*) ip=;; esac
    [ -z "$ip" ] || break
@@ -305,7 +305,7 @@ ASPT_ONLINE
 chmod 700 "$B/app-online.sh"
 cat > "$B/tool.sh" <<'ASPT_PAYLOAD_0'
 #!/system/bin/sh
-# Alsayed Proxy Tool v4.2.3 FINAL ARM64 v7
+# Alsayed Proxy Tool v4.2.3 FINAL ARM64 v7 (Google DNS)
 BASE=/data/adb/alsayed-proxy
 export PATH="$BASE/bin:/data/adb/ksu/bin:/system/bin:/system/xbin"
 BIN=$BASE/sing-box
@@ -441,6 +441,40 @@ install_engine(){
  rm -rf "$d"
 }
 
+# Called under the installer lock, with the previous core backed up.
+migrate_default_dns(){
+ [ -f "$CFG" ] || return 0
+ [ ! -f "$BASE/active" ] && [ ! -f "$BASE/transition" ] || return 1
+ # Only replace the stock v7 DNS stanza. Never rewrite SOCKS endpoints.
+ dns_block=$(sed -n '/^ "dns":{$/,/^ },$/p' "$CFG") || return 1
+ [ "$dns_block" = ' "dns":{
+  "servers":[{
+   "type":"https",
+   "tag":"remote-dns",
+   "server":"1.1.1.1",
+   "server_port":443,
+   "path":"/dns-query",
+   "tls":{
+    "enabled":true,
+    "server_name":"cloudflare-dns.com"
+   },
+   "detour":"proxy"
+  }],
+  "final":"remote-dns",
+  "strategy":"ipv4_only"
+ },' ] || return 0
+ candidate=$("$BASE/bin/busybox" mktemp "$BASE/dns.XXXXXX") || return 1
+ if sed '/^ "dns":{$/,/^ },$/ {
+   s/"server":"1[.]1[.]1[.]1"/"server":"8.8.8.8"/
+   s/"server_name":"cloudflare-dns[.]com"/"server_name":"dns.google"/
+ }' "$CFG" > "$candidate" && chmod 600 "$candidate" &&
+    "$BIN" check -c "$candidate" >/dev/null 2>&1 && mv -f "$candidate" "$CFG"; then
+  return 0
+ fi
+ rm -f "$candidate"
+ err 'Could not validate Google DNS configuration'
+}
+
 engine_test(){
  timeout 30 "$BIN" -c "$1" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace
 }
@@ -507,12 +541,12 @@ change(){
   "servers":[{
    "type":"https",
    "tag":"remote-dns",
-   "server":"1.1.1.1",
+   "server":"8.8.8.8",
    "server_port":443,
    "path":"/dns-query",
    "tls":{
     "enabled":true,
-    "server_name":"cloudflare-dns.com"
+    "server_name":"dns.google"
    },
    "detour":"proxy"
   }],
@@ -1052,7 +1086,7 @@ lock "$@" || exit 1
 case "${1:-menu}" in
  hotspot-save) apply_policy hotspot_save;;
  app-save) apply_policy app_save;;
- install-engine) requirements && install_engine;;
+ install-engine) requirements && install_engine && migrate_default_dns;;
  start) start;;
  stop) explicit_stop;;
  change) change;;
@@ -1618,7 +1652,7 @@ footer{
 <div class="pagehead"><span class="eyebrow">PREFERENCES</span><h2>Settings</h2><p>Make the manager your own.</p></div>
 <h3 class="group-title">Appearance</h3><div class="card settings-card"><label class="setting"><span><strong>Theme</strong><small>Choose your preferred appearance</small></span><select id="themeChoice"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label></div>
 <div class="card settings-card"><label class="setting"><span>Language</span><select id="languageChoice"><option value="en">English</option><option value="ar">العربية</option></select></label></div><h3 class="group-title">Connection</h3><div class="card settings-card"><div class="line"><span>Engine</span><strong>sing-box</strong></div><div class="line"><span>Mode</span><strong>TPROXY</strong></div><div class="line"><span>Protocol</span><strong>SOCKS5</strong></div></div>
-<div class="card" id="appInventoryCard"><div class="ar-head"><strong>App Routing</strong><button type="button" id="inventoryLoad" aria-label="Refresh installed applications" title="Refresh installed applications">↻</button><details class="ar-menu"><summary aria-label="Options">⋮</summary><div><label><input type="checkbox" id="showSystem"> System apps</label><button type="button" id="appRetry">Retry missing app info</button><small>Shared UIDs share one route. Saving briefly reconnects.</small></div></details></div><div class="ar-controls"><label class="ar-mode">Routing mode<select id="appMode"><option value="all">All Apps</option><option value="exclude">Exclude Selected</option><option value="only">Selected Only</option></select></label><input id="inventorySearch" placeholder="Search apps, package or UID" autocomplete="off"><select id="inventoryUser" aria-label="Filter users"><option value="">All users</option></select><div class="row ar-bulk"><button id="appSelect" disabled>Select visible</button><button id="appClear" disabled>Clear visible</button></div><div class="ar-meta"><span id="inventoryStatus" role="status"></span><span id="appProgress" role="status"></span></div></div><div id="inventoryRows"></div><button id="appSave" class="primary wide" disabled>Save routing</button></div><h3 class="group-title">Hotspot Sharing</h3><div class="card"><select id="hotMode" disabled><option value="direct">Direct Mode</option><option value="proxy">Proxy Mode</option></select><p class="muted">Enable hotspot before connecting. Reconnect after changing hotspot interfaces. Changes save automatically. Changing while connected briefly reconnects. Offload and IPv6 require device testing.</p><p id="hotStatus" role="status"></p></div><h3 class="group-title">Network protection</h3><div class="card settings-card"><div class="line"><span>Configured DNS</span><strong>Cloudflare · DoH</strong></div><div class="line"><span>IPv6 policy</span><strong>Block rules</strong></div><div class="line"><span>Kill Switch</span><strong id="settingsGuard">Unknown</strong></div></div>
+<div class="card" id="appInventoryCard"><div class="ar-head"><strong>App Routing</strong><button type="button" id="inventoryLoad" aria-label="Refresh installed applications" title="Refresh installed applications">↻</button><details class="ar-menu"><summary aria-label="Options">⋮</summary><div><label><input type="checkbox" id="showSystem"> System apps</label><button type="button" id="appRetry">Retry missing app info</button><small>Shared UIDs share one route. Saving briefly reconnects.</small></div></details></div><div class="ar-controls"><label class="ar-mode">Routing mode<select id="appMode"><option value="all">All Apps</option><option value="exclude">Exclude Selected</option><option value="only">Selected Only</option></select></label><input id="inventorySearch" placeholder="Search apps, package or UID" autocomplete="off"><select id="inventoryUser" aria-label="Filter users"><option value="">All users</option></select><div class="row ar-bulk"><button id="appSelect" disabled>Select visible</button><button id="appClear" disabled>Clear visible</button></div><div class="ar-meta"><span id="inventoryStatus" role="status"></span><span id="appProgress" role="status"></span></div></div><div id="inventoryRows"></div><button id="appSave" class="primary wide" disabled>Save routing</button></div><h3 class="group-title">Hotspot Sharing</h3><div class="card"><select id="hotMode" disabled><option value="direct">Direct Mode</option><option value="proxy">Proxy Mode</option></select><p class="muted">Enable hotspot before connecting. Reconnect after changing hotspot interfaces. Changes save automatically. Changing while connected briefly reconnects. Offload and IPv6 require device testing.</p><p id="hotStatus" role="status"></p></div><h3 class="group-title">Network protection</h3><div class="card settings-card"><div class="line"><span>Default DNS</span><strong>Google · DoH</strong></div><div class="line"><span>IPv6 policy</span><strong>Block rules</strong></div><div class="line"><span>Kill Switch</span><strong id="settingsGuard">Unknown</strong></div></div>
 <details class="card"><summary>Advanced information</summary><div class="line"><span>Status refresh</span><strong>5 sec</strong></div><div class="line"><span>IP refresh</span><strong>60 sec</strong></div><p class="muted">Root traffic excluded. Hotspot policy configurable.</p></details>
 <h3 class="group-title">About</h3><div class="card settings-card"><div class="line"><span>Alsayed Proxy Manager</span><strong>4.2.3-rc7</strong></div><div class="line"><span>Interface</span><strong>Local web app</strong></div></div></section>
 
@@ -1956,8 +1990,8 @@ function renderDiagnostics(){
   ['Timezone',info.timezone]
  ]);
  rows('dnsRows',[
-  ['Proxy resolver','Cloudflare'],
-  ['Configured server','1.1.1.1'],
+  ['Default provider','Google'],
+  ['Default server','8.8.8.8'],
   ['Protocol','DNS over HTTPS'],
   ['Configured route','SOCKS5'],
   ['DNS leak result','Independent test required']
@@ -2101,8 +2135,8 @@ renderDiagnostics=function(){
  oldRender();
 
  rows('dnsRows',[
-  ['Configured provider','Cloudflare'],
-  ['Configured resolver','1.1.1.1'],
+  ['Default provider','Google'],
+  ['Default resolver','8.8.8.8'],
   ['Port','443'],
   ['Protocol','DNS over HTTPS'],
   ['Configured route','SOCKS5'],
@@ -2421,7 +2455,7 @@ async function dnsPrivacy(){
   if(!groups.length||!report.lookups){
    privacyResult('DNS','INCONCLUSIVE',detail);
   }else if(verdict==='split'||
-   names.some(n=>!/cloudflare/i.test(n))){
+   names.some(n=>!/\bgoogle\b/i.test(n))){
    privacyResult('DNS','WARNING',detail);
   }else if(verdict==='no_leak'&&
    report.lookups>=hosts.length){
@@ -2431,7 +2465,7 @@ async function dnsPrivacy(){
   }
 
  }catch(e){
-  try{const r=await privacyFetch('https://1.1.1.1/help');if(!r.ok)throw Error('HTTP '+r.status);privacyResult('DNS','INCONCLUSIVE','Resolver test service unavailable. Cloudflare help is reachable, but this does not identify the active resolver. Use the independent DNS test below.');}catch(_){privacyResult('DNS','UNAVAILABLE','Resolver test service unavailable. Use the independent DNS test below.');}
+  privacyResult('DNS','UNAVAILABLE','Resolver test service unavailable. Use the independent DNS test below.');
  }
 }
 
@@ -2596,7 +2630,7 @@ refresh=async function(){
 #diagnostics .section{margin-top:16px} #diagnostics .card{padding:16px} #fullScan{background:#30d158;color:#262626;width:100%;margin-bottom:8px} .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.metrics div{background:#1c1c1c;border:1px solid #303030;border-radius:14px;padding:14px 4px;text-align:center}.metrics strong{display:block;margin-top:8px;overflow-wrap:anywhere} #privacyPanel{margin:0 0 12px} .privacyDetail{background:#141414;padding:8px;border-radius:8px}
 </style><script>
 (()=>{const d=$('diagnostics'), p=$('privacyPanel'), q=$('checkProgress');d.innerHTML=`<div class="pagehead"><span class="eyebrow">NETWORK HEALTH</span><h2>Diagnostics</h2><p>Check connectivity and privacy in one place.</p></div><button id="fullScan">Run Full Network Check</button><div id="progressSlot"></div><div class="card"><span class="label">Public IP</span><div class="ip" id="diagIP">--</div><div id="geoRows"></div><button id="lookup" class="wide" onclick="lookupIP()">Get IP details</button></div><div class="metrics"><div>TCP<strong id="mt">--</strong></div><div>UDP<strong id="mu">--</strong></div><div>STUN latency<strong id="ml">--</strong></div></div><div id="privacySlot"></div><div class="card"><strong>DNS Configuration</strong><div id="dnsRows"></div></div><div class="card"><strong>System Status</strong><div id="sysRows"></div></div><details class="card"><summary>NAT &amp; STUN Details</summary><div id="testRows"></div></details><small id="lastScan"></small>`;$('privacySlot').append(p);$('progressSlot').append(q);
-renderDiagnostics=function(){ $('diagIP').textContent=publicIP||'Unavailable';rows('geoRows',[['Country',countryName(countryCode)],['Location',[info.city,info.region].filter(Boolean).join(', ')],['ISP',info.org],['ASN',info.asn],['Timezone',info.timezone]]);for(const [id,v] of [['mt',tcp],['mu',udp],['ml',stunLatency]]){$(id).textContent=v;$(id).style.color=v==='PASS'?'#30d158':v==='FAIL'?'#ff6961':'';}rows('dnsRows',[['Provider','Cloudflare'],['Resolver','1.1.1.1'],['Protocol','DoH'],['Route','SOCKS5']]);rows('sysRows',[['Engine',$('engine').textContent],['Kill Switch',$('guard').textContent],['TPROXY',$('routing').textContent],['IPv6',$('ipv6').textContent]]);rows('testRows',[['Engine IP',engineIP],['STUN IP',stunIP],['Port',stunPort],['NAT mapping',natMapping],['NAT filtering',natFiltering]]);$('lastScan').textContent='Last check: '+checkedAt;};
+renderDiagnostics=function(){ $('diagIP').textContent=publicIP||'Unavailable';rows('geoRows',[['Country',countryName(countryCode)],['Location',[info.city,info.region].filter(Boolean).join(', ')],['ISP',info.org],['ASN',info.asn],['Timezone',info.timezone]]);for(const [id,v] of [['mt',tcp],['mu',udp],['ml',stunLatency]]){$(id).textContent=v;$(id).style.color=v==='PASS'?'#30d158':v==='FAIL'?'#ff6961':'';}rows('dnsRows',[['Default provider','Google'],['Default resolver','8.8.8.8'],['Protocol','DoH'],['Route','SOCKS5']]);rows('sysRows',[['Engine',$('engine').textContent],['Kill Switch',$('guard').textContent],['TPROXY',$('routing').textContent],['IPv6',$('ipv6').textContent]]);rows('testRows',[['Engine IP',engineIP],['STUN IP',stunIP],['Port',stunPort],['NAT mapping',natMapping],['NAT filtering',natFiltering]]);$('lastScan').textContent='Last check: '+checkedAt;};
 const scan=diagnose;let running=false;diagnose=async function(){if(running||busy)return;running=true;$('fullScan').disabled=true;$('fullScan').textContent='Running diagnostics…';try{await scan();}finally{running=false;$('fullScan').disabled=false;$('fullScan').textContent='Run Full Network Check';renderDiagnostics();}};$('fullScan').onclick=()=>diagnose();renderDiagnostics();})();
 </script><style>
 :root{--bg:#101010;--card:#1b1b1b;--border:#323232;--text:#f3f6fc;--muted:#adadad;--accent:#30d158;--danger:#ff6961}body{background:var(--bg);color:var(--text)}main{max-width:520px;padding:22px 18px 100px}header{padding:0 0 18px;border-bottom:1px solid var(--border);margin-bottom:20px}h1{font-size:25px;letter-spacing:2px}header small{font-size:10px;letter-spacing:1.5px}.local-tag{color:var(--accent);border:1px solid #4e4e4e;padding:6px 9px;border-radius:20px}.card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:18px;box-shadow:none}#home>.card:first-child{background:linear-gradient(120deg,#292929,#222222);border-color:#434343}.ip{color:#d2d2d2;font-size:29px}#copy{padding:7px 12px;font-size:12px}.hero{min-height:0;padding:25px 0 28px;gap:5px}.hero h2{margin:12px 0 0;font-size:23px}.power{width:112px;height:112px;background:#252525;border:2px solid #616161;color:#b6b6b6;box-shadow:0 0 0 8px #ffffff04}.power svg{width:44px;height:44px}.power.on{background:#323232;color:var(--accent);border-color:var(--accent);box-shadow:0 0 0 8px #30d15811}.power.off{background:#282828;color:#bdbdbd}.power.warning{color:#ffbf47}.profiles-heading{display:flex;align-items:center;justify-content:space-between;margin:6px 0 14px}.profiles-heading h2{margin:3px 0;font-size:23px}button{background:#2b2b2b;border:1px solid #414141;border-radius:12px;min-height:42px;padding:10px 14px}button.primary{background:#c0c0c0;color:#202020;border-color:transparent}button:focus-visible,summary:focus-visible{outline:2px solid #c0c0c0;outline-offset:3px}.profile-card{padding:16px;margin-bottom:10px}.profile-card>strong{font-size:17px}.profile-card>p{font-size:12px;margin:6px 0 14px;overflow-wrap:anywhere}.profile-buttons{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.profile-buttons>button{flex:1}.profile-more{flex:0 0 auto}.profile-more summary{padding:11px 9px;min-height:42px}.profile-more button{display:block;width:100%;margin:5px 0}.danger-action{color:var(--danger)}.empty{padding:22px 12px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:16px}.system-details{margin-top:16px;padding:14px}.system-details .grid{margin:16px 0;gap:16px}.system-details .value{font-size:12px}#profileForm button{margin-top:8px}#profileResult:empty{display:none}#profileResult{color:#c6c6c6}nav{max-width:520px;background:#161616;border-color:var(--border);z-index:10}nav button.selected{color:#c0c0c0;background:#272727}nav button{min-height:55px}footer{opacity:.8}#notice{overflow-wrap:anywhere}#diagnostics .card,#privacyPanel{background:var(--card);border-color:var(--border)}#fullScan{background:#c0c0c0;color:#202020}.good{color:var(--accent)}[hidden]{display:none!important}
@@ -2626,7 +2660,7 @@ html[data-theme=light]{--bg:#f2f2f7;--card:#fff;--border:#d1d1d6;--text:#161618;
 .hero.card,#home>.card:first-child{background:var(--card);box-shadow:none}button.primary,#fullScan{background:var(--blue);color:var(--ink)}.power.on{background:var(--success-bg);color:var(--accent);box-shadow:0 0 0 8px color-mix(in srgb,var(--accent) 10%,transparent)}.power.off{box-shadow:none;color:var(--muted)}.power.warning{color:var(--warning)}.local-tag[data-state=on]{color:var(--accent)}.local-tag[data-state=busy],.local-tag[data-state=warning],.warn,.test-warn{color:var(--warning)}.test-pass,.good{color:var(--accent)}.test-fail,.bad{color:var(--danger)}a{color:var(--blue)}nav button.selected{background:var(--soft);color:var(--text)}.card,#diagnostics .card,#privacyPanel,.system-details{box-shadow:none}input,select{caret-color:var(--text)}.profile-card.endpoint-match{border-color:var(--accent)}
 </style><style id="compact-pro">
 :root{--bg:#0c0c0e;--card:#18181c;--border:#2b2b32;--soft:#25252b;--text:#f5f5f7;--muted:#a5a5af;--accent:#38d996;--blue:#eeeeef;--ink:#111113;--success-bg:#19392b}html[data-theme=light]{--bg:#f3f4f6;--card:#fff;--soft:#e9ebef;--border:#d8dbe1;--text:#17191e;--muted:#606570;--accent:#087a48;--blue:#20242b;--ink:#fff;--success-bg:#d8f3e4}main{max-width:480px;padding:12px 14px 80px}header{margin:0 0 12px;padding:4px 0;gap:8px}header h1{font-size:20px;letter-spacing:1px;color:var(--text)}header small{letter-spacing:0;font-size:10px}.card,#diagnostics .card,#privacyPanel,.system-details{padding:12px;border-radius:14px;margin-bottom:8px;border:1px solid var(--border)}.ip{font-size:26px;margin:5px 0;color:var(--text);direction:ltr;text-align:start}.hero.card{display:flex;flex-direction:row;justify-content:flex-start;text-align:start;gap:16px;padding:12px;min-height:0}.hero-info{min-width:0;flex:1}.hero-info small{display:block;margin:3px 0}.hero h2{font-size:19px;margin:0}.power{width:76px;height:76px;flex:0 0 76px;margin:0;box-shadow:none!important}.power svg{width:34px;height:34px}.profiles-heading{margin:12px 0 8px}.profiles-heading h2{font-size:19px;margin:0}.profile-card{padding:10px 12px;margin-bottom:7px}.profile-card>p{margin:3px 0 8px;font-size:11px;direction:ltr;text-align:start}.profile-card>strong{font-size:15px}.profile-buttons{gap:6px}.profile-buttons button,.profile-more summary,button.primary,#fullScan{min-height:44px;padding:7px 10px;border-radius:10px}.profile-card.endpoint-match{border-color:var(--accent);background:color-mix(in srgb,var(--card) 94%,var(--accent))}.profile-card.endpoint-match>strong:after{content:''}.profile-card.endpoint-match>strong{color:var(--accent)}.pagehead{margin:0 0 12px}.pagehead h2{font-size:24px;letter-spacing:0;margin:3px 0}.pagehead p{font-size:12px}.pagehead .eyebrow{display:none}.group-title{margin:14px 3px 6px;letter-spacing:0}.line,.setting{padding:9px 0;min-height:44px;font-size:13px}.setting small{font-size:11px}.metrics{margin:8px 0;gap:6px}.metrics div{padding:10px 4px;border-radius:12px}.privacyItem{padding:8px 0}nav{max-width:480px;border-radius:0;padding:3px 8px calc(3px + env(safe-area-inset-bottom));box-shadow:none}nav button{min-height:48px;padding:4px;font-size:11px;border-radius:10px}nav button svg{width:20px;height:20px}nav button.selected{color:var(--accent);background:transparent}#notice{padding:8px;margin:8px 0;font-size:12px}footer{display:none}summary{min-height:40px}#editorShade{position:fixed;inset:0;background:#0009;z-index:20}#profileForm{position:fixed;z-index:21;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,480px);max-height:90dvh;overflow:auto;margin:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));border-radius:22px 22px 0 0}#profileForm h3{margin:4px 0 10px;font-size:21px}#profileForm label{margin:8px 0 4px}#profileForm input{min-height:44px;padding:9px 12px;font-size:16px}#profileForm .password-field input{padding-inline-end:54px}.password-field #togglePass{right:auto;inset-inline-end:3px}.auth-heading{margin-top:12px;padding-top:10px}.editor-actions{margin:8px 0}html[dir=rtl] .line strong{text-align:start}html[dir=rtl] .ip,html[dir=rtl] .profile-card>p{direction:ltr;text-align:right}html[dir=rtl] #proxyHost,html[dir=rtl] #proxyPort,html[dir=rtl] #proxyUser,html[dir=rtl] #proxyPass{direction:ltr}html[dir=rtl] header h1{direction:ltr;text-align:right}html[dir=rtl] nav{direction:rtl}
-</style><script>(()=>{const dict={"Home": "الرئيسية", "Diagnostics": "التشخيص", "Settings": "الإعدادات", "Profiles": "البروفايلات", "+ Add": "+ إضافة", "Current Public IP": "عنوان IP العام", "Copy": "نسخ", "Connected": "متصل", "Disconnected": "غير متصل", "Tap to disconnect": "اضغط لقطع الاتصال", "Tap to connect": "اضغط للاتصال", "Checking": "جارٍ التحقق", "Please wait": "يرجى الانتظار", "Test": "اختبار", "Connect": "اتصال", "Edit": "تعديل", "Duplicate": "نسخ البروفايل", "Delete": "حذف", "Connection details": "تفاصيل الاتصال", "Technical log": "السجل الفني", "Copy log": "نسخ السجل", "Clear": "مسح", "Add Proxy": "إضافة بروكسي", "Edit profile": "تعديل البروفايل", "Profile name": "اسم البروفايل", "Server IP": "عنوان الخادم", "Port": "المنفذ", "Username": "اسم المستخدم", "Password": "كلمة المرور", "Authentication": "المصادقة", "Optional": "اختياري", "Cancel": "إلغاء", "Save profile": "حفظ", "Appearance": "المظهر", "Theme": "السمة", "Choose your preferred appearance": "اختر المظهر", "System": "النظام", "Dark": "داكن", "Light": "فاتح", "Language": "اللغة", "Connection": "الاتصال", "Engine": "المحرك", "Mode": "الوضع", "Protocol": "البروتوكول", "Network protection": "حماية الشبكة", "Configured DNS": "DNS المهيأ", "IPv6 policy": "سياسة IPv6", "Kill Switch": "قاطع الاتصال", "Block rules": "قواعد الحظر", "Advanced information": "معلومات متقدمة", "About": "حول التطبيق", "Interface": "الواجهة", "Local web app": "تطبيق ويب محلي", "Run Full Network Check": "فحص الشبكة", "Running diagnostics…": "جارٍ الفحص…", "Public IP": "عنوان IP العام", "Get IP details": "تفاصيل IP", "Country": "الدولة", "Location": "الموقع", "ISP": "مزود الإنترنت", "Timezone": "المنطقة الزمنية", "Unknown": "غير معروف", "DNS Configuration": "إعداد DNS", "System Status": "حالة النظام", "NAT & STUN Details": "تفاصيل NAT وSTUN", "Not tested": "لم يُختبر", "Running": "يعمل", "Stopped": "متوقف", "Inactive": "غير نشط", "Rules active": "القواعد نشطة", "Block rules active": "قواعد الحظر نشطة", "PASS": "ناجح", "FAIL": "فشل", "Unavailable": "غير متاح", "Proxy": "بروكسي", "Direct": "مباشر", "CHECKING": "جارٍ التحقق", "CONNECTED": "متصل", "OFFLINE": "غير متصل", "WORKING": "جارٍ التنفيذ", "CHECK REQUIRED": "يتطلب فحصًا", "Ready for network diagnostics": "جاهز للفحص", "Make the manager your own.": "تخصيص التطبيق", "Check connectivity and privacy in one place.": "فحص الاتصال والخصوصية", "Save first, then test or connect from the list.": "احفظ ثم اختبر أو اتصل.", "No profiles yet. Add a proxy to get started.": "لا توجد بروفايلات. أضف بروكسي للبدء."}, reverse=Object.fromEntries(Object.entries(dict).map(([k,v])=>[v,k]));let lang='en';try{lang=localStorage.getItem('alsayed-language')||'en'}catch(e){}if(!['en','ar'].includes(lang))lang='en';const choice=$('languageChoice');choice.value=lang;function translate(){const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode()){if(n.parentElement.closest('script,style,pre,.profile-card>strong,.profile-card>p,#activeLabel,#engine,#guard,#routing,#ipv6,#server,#settingsGuard'))continue;const s=n.nodeValue.trim();const v=lang==='ar'?dict[s]:reverse[s];if(v&&v!==s)n.nodeValue=n.nodeValue.replace(s,v);}}function apply(){document.documentElement.lang=lang;document.documentElement.dir=lang==='ar'?'rtl':'ltr';translate()}choice.onchange=()=>{lang=choice.value;try{localStorage.setItem('alsayed-language',lang)}catch(e){}apply()};$('diagnostics').append($('technicalLog'));const form=$('profileForm'),shade=$('editorShade');new MutationObserver(()=>{shade.hidden=form.hidden}).observe(form,{attributes:true,attributeFilter:['hidden']});shade.onclick=()=>{if(!busy)closeProfile()};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!form.hidden&&!busy)closeProfile()});let queued=false;new MutationObserver(()=>{if(!queued){queued=true;queueMicrotask(()=>{queued=false;translate()})}}).observe(document.body,{childList:true,characterData:true,subtree:true});apply();})();</script><style id="final-polish">
+</style><script>(()=>{const dict={"Home": "الرئيسية", "Diagnostics": "التشخيص", "Settings": "الإعدادات", "Profiles": "البروفايلات", "+ Add": "+ إضافة", "Current Public IP": "عنوان IP العام", "Copy": "نسخ", "Connected": "متصل", "Disconnected": "غير متصل", "Tap to disconnect": "اضغط لقطع الاتصال", "Tap to connect": "اضغط للاتصال", "Checking": "جارٍ التحقق", "Please wait": "يرجى الانتظار", "Test": "اختبار", "Connect": "اتصال", "Edit": "تعديل", "Duplicate": "نسخ البروفايل", "Delete": "حذف", "Connection details": "تفاصيل الاتصال", "Technical log": "السجل الفني", "Copy log": "نسخ السجل", "Clear": "مسح", "Add Proxy": "إضافة بروكسي", "Edit profile": "تعديل البروفايل", "Profile name": "اسم البروفايل", "Server IP": "عنوان الخادم", "Port": "المنفذ", "Username": "اسم المستخدم", "Password": "كلمة المرور", "Authentication": "المصادقة", "Optional": "اختياري", "Cancel": "إلغاء", "Save profile": "حفظ", "Appearance": "المظهر", "Theme": "السمة", "Choose your preferred appearance": "اختر المظهر", "System": "النظام", "Dark": "داكن", "Light": "فاتح", "Language": "اللغة", "Connection": "الاتصال", "Engine": "المحرك", "Mode": "الوضع", "Protocol": "البروتوكول", "Network protection": "حماية الشبكة", "Default DNS": "DNS الافتراضي", "IPv6 policy": "سياسة IPv6", "Kill Switch": "قاطع الاتصال", "Block rules": "قواعد الحظر", "Advanced information": "معلومات متقدمة", "About": "حول التطبيق", "Interface": "الواجهة", "Local web app": "تطبيق ويب محلي", "Run Full Network Check": "فحص الشبكة", "Running diagnostics…": "جارٍ الفحص…", "Public IP": "عنوان IP العام", "Get IP details": "تفاصيل IP", "Country": "الدولة", "Location": "الموقع", "ISP": "مزود الإنترنت", "Timezone": "المنطقة الزمنية", "Unknown": "غير معروف", "DNS Configuration": "إعداد DNS", "System Status": "حالة النظام", "NAT & STUN Details": "تفاصيل NAT وSTUN", "Not tested": "لم يُختبر", "Running": "يعمل", "Stopped": "متوقف", "Inactive": "غير نشط", "Rules active": "القواعد نشطة", "Block rules active": "قواعد الحظر نشطة", "PASS": "ناجح", "FAIL": "فشل", "Unavailable": "غير متاح", "Proxy": "بروكسي", "Direct": "مباشر", "CHECKING": "جارٍ التحقق", "CONNECTED": "متصل", "OFFLINE": "غير متصل", "WORKING": "جارٍ التنفيذ", "CHECK REQUIRED": "يتطلب فحصًا", "Ready for network diagnostics": "جاهز للفحص", "Make the manager your own.": "تخصيص التطبيق", "Check connectivity and privacy in one place.": "فحص الاتصال والخصوصية", "Save first, then test or connect from the list.": "احفظ ثم اختبر أو اتصل.", "No profiles yet. Add a proxy to get started.": "لا توجد بروفايلات. أضف بروكسي للبدء."}, reverse=Object.fromEntries(Object.entries(dict).map(([k,v])=>[v,k]));let lang='en';try{lang=localStorage.getItem('alsayed-language')||'en'}catch(e){}if(!['en','ar'].includes(lang))lang='en';const choice=$('languageChoice');choice.value=lang;function translate(){const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode()){if(n.parentElement.closest('script,style,pre,.profile-card>strong,.profile-card>p,#activeLabel,#engine,#guard,#routing,#ipv6,#server,#settingsGuard'))continue;const s=n.nodeValue.trim();const v=lang==='ar'?dict[s]:reverse[s];if(v&&v!==s)n.nodeValue=n.nodeValue.replace(s,v);}}function apply(){document.documentElement.lang=lang;document.documentElement.dir=lang==='ar'?'rtl':'ltr';translate()}choice.onchange=()=>{lang=choice.value;try{localStorage.setItem('alsayed-language',lang)}catch(e){}apply()};$('diagnostics').append($('technicalLog'));const form=$('profileForm'),shade=$('editorShade');new MutationObserver(()=>{shade.hidden=form.hidden}).observe(form,{attributes:true,attributeFilter:['hidden']});shade.onclick=()=>{if(!busy)closeProfile()};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!form.hidden&&!busy)closeProfile()});let queued=false;new MutationObserver(()=>{if(!queued){queued=true;queueMicrotask(()=>{queued=false;translate()})}}).observe(document.body,{childList:true,characterData:true,subtree:true});apply();})();</script><style id="final-polish">
 :root{--bg:#0c0c0e;--card:#18181c;--soft:#242429;--border:#2d2d34;--text:#f4f4f5;--muted:#a1a1aa;--accent:#38d996}main{padding-bottom:calc(100px + env(safe-area-inset-bottom));} .card,#diagnostics .card,#privacyPanel{box-shadow:none;border-radius:16px;padding:14px} .ip-card .row:first-child{gap:8px} .ip-card .row:first-child .label{margin-inline-end:auto} #copy,#refreshIP{min-width:44px;padding:8px;min-height:44px} .line strong{min-width:0;overflow-wrap:anywhere} .profile-more summary{min-width:44px;justify-content:center} .profile-card .test-result{font-size:12px;color:var(--muted);margin-top:8px;white-space:pre-wrap} .profile-card.endpoint-match{background:var(--success-bg)} details>summary::after{content:'⌄';margin-inline-start:auto} details[open]>summary::after{content:'⌃'} .profile-more>summary::after{content:none} #privacyPanel a{display:inline-flex;min-height:44px;align-items:center;color:var(--accent)} .metrics strong{font-variant-numeric:tabular-nums} nav button{min-height:52px} #profileForm{overscroll-behavior:contain} button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px} @media(prefers-reduced-motion:no-preference){button{transition:background .15s,color .15s}} 
 </style><script>
 (()=>{const b=document.createElement('button');b.id='refreshIP';b.textContent='↻';b.setAttribute('aria-label','Refresh public IP');b.onclick=async()=>{b.disabled=true;try{await updateIP()}finally{b.disabled=false}};$('copy').after(b);const a=document.createElement('a');a.href='https://www.dnsleaktest.com/';a.target='_blank';a.rel='noopener noreferrer';a.textContent='Independent DNS test';$('pd-DNS').after(a);const w=document.createElement('a');w.href='https://browserleaks.com/webrtc';w.target='_blank';w.rel='noopener noreferrer';w.textContent='Independent WebRTC test';$('pd-WebRTC').after(w);const m=$('mt').closest('.metrics');$('fullScan').after(m);const p=$('privacySlot');m.after(p);for(const id of ['dnsRows','sysRows','geoRows']){const card=$(id).parentElement;const d=document.createElement('details');d.className=card.className;const s=document.createElement('summary');s.textContent=id==='dnsRows'?'DNS Configuration':id==='sysRows'?'System Status':'IP information';d.append(s);if(id==='geoRows'){while(card.firstChild)d.append(card.firstChild)}else{d.append($(id))}card.replaceWith(d)}const paste=document.createElement('button');paste.type='button';paste.textContent='Paste proxy';paste.onclick=()=>{const raw=prompt('IP:PORT:USER:PASS');if(raw===null)return;const [host,port,user='',...pass]=raw.trim().split(':');$('proxyHost').value=host||'';$('proxyPort').value=port||'';$('proxyUser').value=user;$('proxyPass').value=pass.join(':');try{proxyInput();$('formError').textContent=''}catch(e){$('formError').textContent=e.message}};$('profileForm').querySelector('.editor-actions').before(paste);})();

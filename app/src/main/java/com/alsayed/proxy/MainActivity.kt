@@ -27,7 +27,7 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private val base = "/data/adb/alsayed-proxy"
-    private val installerSha256 = "a71d8af7b8d632fec60c6a0a60a913e170c8c30c776e880a39cf295d55eb6036"
+    private val installerSha256 = "32b91b546bf01e9e9c8885046d38659c1f838ac02a2e223a539930c229d34e75"
     private val installerRequest = 4211
     private val background = Design.background
     private val surface = Design.panel
@@ -489,7 +489,7 @@ class MainActivity : Activity() {
                 val hash = digest.digest().joinToString("") { "%02x".format(it) }
                 if (hash != installerSha256) {
                     file.delete()
-                    "Rejected: installer checksum mismatch. Select ALSAYED Final ARM64 v7."
+                    "Rejected: installer checksum mismatch. Select ALSAYED Final ARM64 v7 (Google DNS)."
                 } else {
                     val path = file.absolutePath
                     handler.post {
