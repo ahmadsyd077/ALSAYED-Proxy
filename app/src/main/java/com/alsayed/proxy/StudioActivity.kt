@@ -401,12 +401,12 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun loadProfiles() {
-        core.profile("list") { r ->
+        core.profile("list-modes") { r ->
             if (r.ok) {
                 entries = r.output.lineSequence().mapNotNull { line ->
                     val p = line.split('|')
-                    if (p.size == 3 && p[0].matches(Regex("[0-9a-f]{24}")))
-                        ProxyEntry(p[0], p[1], p[2]) else null
+                    if (p.size == 4 && p[0].matches(Regex("[0-9a-f]{24}")))
+                        ProxyEntry(p[0], p[1], p[2], p[3]) else null
                 }.toList()
             }
         }
@@ -434,7 +434,8 @@ class StudioActivity : ComponentActivity() {
                 "connect" -> {
                     ReconnectService.afterConnect(if (result.ok) item.id else "")
                     if (result.ok) preferredId = item.id
-                    else dialog = "Connection failed: " + result.output.take(1100)
+                    else dialog = if ("UPDATE_CORE" in result.output) getString(R.string.transport_update)
+                    else "Connection failed: " + result.output.take(1100)
                     refresh()
                 }
                 "delete", "duplicate" -> {
@@ -445,7 +446,7 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun saveProfile(
-        id: String, name: String, host: String, port: String, user: String, pass: String, keepAuth: Boolean
+        id: String, name: String, host: String, port: String, user: String, pass: String, keepAuth: Boolean, transport: String
     ) {
         val validIp = host.split('.').let { parts ->
             parts.size == 4 && parts.all {
@@ -464,7 +465,7 @@ class StudioActivity : ComponentActivity() {
         val raw = host + ":" + port + if (keepAuth || user.isEmpty()) "" else ":" + user + ":" + pass
         if (busy) return
         busy = true
-        core.profile("save", id, name + "\n" + raw + "\n" + (if (keepAuth) "keep-auth" else "") + "\n") { r ->
+        core.profile("save", id, name + "\n" + raw + "\n" + (if (keepAuth) "keep-auth" else "") + "\n" + transport + "\n") { r ->
             busy = false
             if (r.ok && r.output.contains("PROFILE_SAVED")) {
                 form = false
@@ -580,8 +581,8 @@ class StudioActivity : ComponentActivity() {
         if (form) ProfileEditor(
             entry = editing,
             onDismiss = { form = false; editing = null },
-            onSave = { name, host, port, user, pass, keep ->
-                saveProfile(editing?.id ?: "", name, host, port, user, pass, keep)
+            onSave = { name, host, port, user, pass, keep, transport ->
+                saveProfile(editing?.id ?: "", name, host, port, user, pass, keep, transport)
             }
         )
     }
@@ -785,6 +786,7 @@ class StudioActivity : ComponentActivity() {
                     Column(Modifier.weight(1f)) {
                         Text(item.name, color = White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                         Spacer(Modifier.height(4.dp))
+                        if (item.transport != "both") Text(modeLabel(item.transport), color = Secondary, fontSize = 12.sp)
                         if (live != null) Text(stringResource(R.string.exit_active), color = Blue, fontSize = 12.sp)
                         when {
                             measured != null -> ExitDetails(measured)
@@ -975,6 +977,13 @@ class StudioActivity : ComponentActivity() {
         }
     }
 
+    private fun modeLabel(mode: String) = when (mode) {
+        "tcp" -> "TCP"
+        "udp" -> "UDP"
+        "uot" -> "TCP + UDP over TCP"
+        else -> "TCP + UDP"
+    }
+
     private fun copyProfileLink(item: ProxyEntry) {
         if (busy) return
         ask(getString(R.string.link_warning)) {
@@ -1052,7 +1061,7 @@ class StudioActivity : ComponentActivity() {
     private fun ProfileEditor(
         entry: ProxyEntry?,
         onDismiss: () -> Unit,
-        onSave: (String, String, String, String, String, Boolean) -> Unit
+        onSave: (String, String, String, String, String, Boolean, String) -> Unit
     ) {
         var name by remember(entry?.id) { mutableStateOf(entry?.name ?: "") }
         var host by remember(entry?.id) { mutableStateOf(entry?.endpoint?.substringBefore(':') ?: "") }
@@ -1060,6 +1069,7 @@ class StudioActivity : ComponentActivity() {
         var username by remember(entry?.id) { mutableStateOf("") }
         var password by remember(entry?.id) { mutableStateOf("") }
         var visible by remember { mutableStateOf(false) }
+        var transport by remember(entry?.id) { mutableStateOf(entry?.transport ?: "both") }
         var keepAuth by remember(entry?.id) { mutableStateOf(entry != null) }
         ModalBottomSheet(
             onDismissRequest = onDismiss,
@@ -1127,13 +1137,24 @@ class StudioActivity : ComponentActivity() {
                         }
                     }, modifier = Modifier.fillMaxWidth())
                 if (entry != null && !keepAuth) Text(stringResource(R.string.replace_credentials), fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(top = 9.dp))
+                Spacer(Modifier.height(16.dp))
+                Text(stringResource(R.string.transport_title), color = White)
+                listOf("both", "tcp", "udp", "uot").forEach { mode ->
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { transport = mode },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = transport == mode, onClick = { transport = mode }, enabled = !busy)
+                        Text(modeLabel(mode), color = White)
+                    }
+                }
+                Text(stringResource(R.string.transport_hint), color = Secondary, fontSize = 12.sp)
+                if (transport == "uot") Text(stringResource(R.string.transport_uot), color = Coral, fontSize = 12.sp)
                 Spacer(Modifier.height(21.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
                         Text(stringResource(R.string.cancel))
                     }
                     Button(
-                        onClick = { onSave(name.trim(), host.trim(), port.trim(), username, password, keepAuth) },
+                        onClick = { onSave(name.trim(), host.trim(), port.trim(), username, password, keepAuth, transport) },
                         enabled = !busy, modifier = Modifier.weight(1.5f)
                     ) { Text(stringResource(R.string.profile_save)) }
                 }

@@ -479,6 +479,27 @@ engine_test(){
  timeout 30 "$BIN" -c "$1" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace
 }
 
+# Restrict forwarded application traffic only. DNS and control probes still use proxy TCP.
+apply_transport(){
+ case "$transport" in
+  both) return 0;;
+  tcp) blocked=udp;;
+  udp) blocked=tcp;;
+  uot)
+   sed '/^  "version":"5",$/a\
+  "udp_over_tcp":true,
+' "$CFG.new" > "$CFG.transport" &&
+    grep -q '"udp_over_tcp":true' "$CFG.transport" &&
+    mv "$CFG.transport" "$CFG.new"
+   return $?;;
+  *) return 1;;
+ esac
+ sed '/"action":"hijack-dns"/s/$/,\
+   {"network":"'"$blocked"'","action":"reject"}/' "$CFG.new" > "$CFG.transport" &&
+  grep -q '"action":"reject"' "$CFG.transport" &&
+  mv "$CFG.transport" "$CFG.new"
+}
+transport=both
 change(){
  requirements && install_engine || return 1
 
@@ -578,9 +599,11 @@ change(){
  }
 }
 JSON
+ apply_transport || { rm -f "$CFG.new" "$CFG.transport"; return 1; }
 
  if [ "${TEST_ONLY:-0}" = 2 ]; then
- if "$BIN" check -c "$CFG.new" && timeout 30 "$BIN" -c "$CFG.new" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace; then
+ if "$BIN" check -c "$CFG.new" && timeout 30 "$BIN" -c "$CFG.new" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace &&
+    { [ "$transport" != uot ] && [ "$transport" != udp ] || timeout 30 "$BIN" -c "$CFG.new" -o proxy tools stun; }; then
   printf '%s:%s\n' "$host" "$port" > "$CFG.new.server" || return 1
   return 0
  fi
@@ -1092,6 +1115,9 @@ case "${1:-menu}" in
  change) change;;
  test-profile) TEST_ONLY=1 change;;
  switch-profile) switch_profile;;
+ switch-transport)
+  case "${2:-}" in tcp|udp|uot) transport=$2;; *) exit 1;; esac
+  switch_profile;;
  check) check;;
  menu)
  while :; do
@@ -1204,7 +1230,9 @@ case "$QUERY_STRING" in
   case "$name" in ''|*[!a-zA-Z0-9._\ -]*) echo 'Invalid name'; exit 0;; esac
   case "$raw" in ''|*[!a-zA-Z0-9._@%+=:/-]*) echo 'Invalid proxy'; exit 0;; esac
   [ "${#name}" -le 64 ] || exit 0
-  printf '%s\n%s\n' "$name" "$raw" > "$f.$$" && mv -f "$f.$$" "$f" && echo EXIT_CODE=0
+  mode=both
+  if [ -f "$f" ]; then mode=$(sed -n '3p' "$f"); fi
+  printf '%s\n%s\n%s\n' "$name" "$raw" "${mode:-both}" > "$f.$$" && mv -f "$f.$$" "$f" && echo EXIT_CODE=0
   ;;
  profile-delete) rm -f "$f" && echo EXIT_CODE=0;;
  profile-duplicate)
@@ -1229,9 +1257,11 @@ case "$QUERY_STRING" in
  profile-connect|profile-test)
   [ -f "$f" ] || { echo 'Profile missing'; exit 0; }
   { IFS= read -r name; IFS= read -r raw; } < "$f"
-  action=switch-profile
-  [ "$QUERY_STRING" != profile-test ] || action=test-profile
-  printf '%s\n' "$raw" | sh "$B/tool.sh" "$action" 2>&1
+  mode=$(sed -n '3p' "$f")
+  if [ "$QUERY_STRING" = profile-test ]; then set -- test-profile
+  elif [ "${mode:-both}" = both ]; then set -- switch-profile
+  else set -- switch-transport "$mode"; fi
+  printf '%s\n' "$raw" | sh "$B/tool.sh" "$@" 2>&1
   echo "EXIT_CODE=$?";;
  esac
  ;;

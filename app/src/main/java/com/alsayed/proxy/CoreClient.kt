@@ -8,13 +8,13 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-data class ProxyEntry(val id: String, val name: String, val endpoint: String)
+data class ProxyEntry(val id: String, val name: String, val endpoint: String, val transport: String = "both")
 data class CoreReply(val ok: Boolean, val output: String)
 
 class CoreClient(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val base = "/data/adb/alsayed-proxy"
-    private val installerDigest = "32b91b546bf01e9e9c8885046d38659c1f838ac02a2e223a539930c229d34e75"
+    private val installerDigest = "4c6a5a0d53faf08af972d70b8a741c25713f570bc78abdede739b6023e2acd98"
 
     fun execute(command: String, stdin: String? = null, seconds: Long = 90, callback: (CoreReply) -> Unit) {
         thread {
@@ -99,7 +99,7 @@ class CoreClient(private val context: Context) {
     }
 
     fun profile(verb: String, id: String = "", payload: String? = null, done: (CoreReply) -> Unit) {
-        if (verb !in listOf("list", "save", "connect", "delete", "test", "active-test", "duplicate", "export-link") ||
+        if (verb !in listOf("list", "save", "connect", "delete", "test", "active-test", "duplicate", "export-link", "list-modes") ||
             (id.isNotEmpty() && !id.matches(Regex("[0-9a-f]{24}")))) {
             done(CoreReply(false, "Invalid profile request"))
             return

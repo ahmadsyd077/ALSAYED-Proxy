@@ -51,7 +51,7 @@ matching_profile() {
  if [ "$match" != ambiguous ]; then printf '%s' "$match"; fi
 }
 case "${1:-}" in
- list)
+ list|list-modes)
   for f in "$P"/*.profile; do
    [ -f "$f" ] || continue
    id=${f##*/}; id=${id%.profile}
@@ -60,7 +60,12 @@ case "${1:-}" in
    raw=$(sed -n '2p' "$f")
    host=${raw%%:*}; tail=${raw#*:}; port=${tail%%:*}
    case "$name:$host:$port" in *'|'*) continue;; esac
-   printf '%s|%s|%s:%s\n' "$id" "$name" "$host" "$port"
+   suffix=
+   if [ "$1" = list-modes ]; then
+    mode=$(sed -n '3p' "$f")
+    case "${mode:-both}" in both|tcp|udp|uot) suffix="|${mode:-both}";; *) continue;; esac
+   fi
+   printf '%s|%s|%s:%s%s\n' "$id" "$name" "$host" "$port" "$suffix"
   done;;
  export-link)
   id=${2:-}
@@ -68,8 +73,8 @@ case "${1:-}" in
   file="$P/$id.profile"
   [ -f "$file" ] && [ ! -L "$file" ] || exit 1
   # Reject lines exceeding CoreClient's capture limit instead of truncating credentials.
-  awk 'NR > 2 || length($0) > 650 {bad=1} {line[NR]=$0}
-       END {if (bad || NR!=2) exit 1; print line[1]; print line[2]; print "END_PROFILE"}' "$file";;
+  awk 'NR > 3 || length($0) > 650 {bad=1} {line[NR]=$0}
+       END {if (bad || NR<2) exit 1; print line[1]; print line[2]; print "END_PROFILE"}' "$file";;
  save)
   IFS= read -r name || exit 1
   IFS= read -r raw || exit 1
@@ -103,8 +108,12 @@ case "${1:-}" in
     raw="$raw:$auth"
    fi
   fi
+  mode=
+  IFS= read -r mode || :
+  if [ -z "$mode" ] && [ -f "$P/$id.profile" ]; then mode=$(sed -n '3p' "$P/$id.profile"); fi
+  case "${mode:-both}" in both|tcp|udp|uot) ;; *) exit 1;; esac
   tmp="$P/$id.tmp"
-  printf '%s\n%s\n' "$name" "$raw" > "$tmp"
+  printf '%s\n%s\n%s\n' "$name" "$raw" "${mode:-both}" > "$tmp"
   chmod 600 "$tmp"
   mv -f "$tmp" "$P/$id.profile"
   echo "PROFILE_SAVED";;
@@ -174,7 +183,15 @@ case "${1:-}" in
   f="$P/$id.profile"
   [ -f "$f" ] || { echo "Profile missing"; exit 1; }
   raw=$(sed -n '2p' "$f")
-  printf '%s\n' "$raw" | sh "$B/tool.sh" switch-profile;;
+  mode=$(sed -n '3p' "$f")
+  case "${mode:-both}" in
+   both) set -- switch-profile;;
+   tcp|udp|uot)
+    grep -q '^ switch-transport)' "$B/tool.sh" || { echo UPDATE_CORE; exit 1; }
+    set -- switch-transport "$mode";;
+   *) exit 1;;
+  esac
+  printf '%s\n' "$raw" | sh "$B/tool.sh" "$@";;
  delete)
   [ ! -f "$B/active" ] && [ ! -f "$B/transition" ] || { echo "Disconnect before deleting a profile"; exit 1; }
   id=${2:-}

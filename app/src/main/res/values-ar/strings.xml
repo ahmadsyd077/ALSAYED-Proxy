@@ -124,4 +124,8 @@
     <string name="link_invalid">رابط SOCKS5 غير صالح أو غير مدعوم</string>
     <string name="link_failed">تعذّر نسخ البروفايل</string>
     <string name="link_copied">تم نسخ الرابط</string>
+    <string name="transport_title">حركة التطبيقات عند الاتصال التالي من البروفايل</string>
+    <string name="transport_hint">يستمر DNS وفحص الاتصال باستخدام TCP. وضع النقل محلي ولا ينتقل مع رابط البروفايل.</string>
+    <string name="transport_uot">يتطلب خادمًا يدعم UDP over TCP من SagerNet.</string>
+    <string name="transport_update">افصل الاتصال وحدّث المحرك من الإعداد قبل استخدام هذا الوضع.</string>
 </resources>

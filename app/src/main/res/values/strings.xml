@@ -124,4 +124,8 @@
     <string name="link_invalid">Invalid or unsupported SOCKS5 link</string>
     <string name="link_failed">Could not copy this profile</string>
     <string name="link_copied">Link copied</string>
+    <string name="transport_title">App traffic on next profile connection</string>
+    <string name="transport_hint">DNS and health checks keep using TCP. Links only share server credentials and address, not this mode.</string>
+    <string name="transport_uot">Requires a server supporting SagerNet UDP over TCP.</string>
+    <string name="transport_update">Disconnect and update the core in Setup before using this mode.</string>
 </resources>
