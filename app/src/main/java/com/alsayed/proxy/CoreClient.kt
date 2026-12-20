@@ -99,7 +99,7 @@ class CoreClient(private val context: Context) {
     }
 
     fun profile(verb: String, id: String = "", payload: String? = null, done: (CoreReply) -> Unit) {
-        if (verb !in listOf("list", "save", "connect", "delete", "test", "active-test", "duplicate") ||
+        if (verb !in listOf("list", "save", "connect", "delete", "test", "active-test", "duplicate", "export-link") ||
             (id.isNotEmpty() && !id.matches(Regex("[0-9a-f]{24}")))) {
             done(CoreReply(false, "Invalid profile request"))
             return

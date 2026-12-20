@@ -118,4 +118,10 @@
     <string name="notice_minimal">يستمر إشعار الخدمة المختصر ما دامت إعادة الاتصال التلقائي مفعّلة.</string>
     <string name="notice_open">فتح التطبيق</string>
     <string name="notice_stop_blocked">تعذّر الفصل بأمان. راجع الاتصال ونقطة البث في التطبيق.</string>
+    <string name="link_copy">نسخ رابط SOCKS5</string>
+    <string name="link_paste">لصق رابط SOCKS5</string>
+    <string name="link_warning">يتضمن الرابط اسم المستخدم وكلمة المرور إن وُجدا. انسخه إلى الحافظة فقط إذا كنت تثق بالجهة التي ستشاركه معها.</string>
+    <string name="link_invalid">رابط SOCKS5 غير صالح أو غير مدعوم</string>
+    <string name="link_failed">تعذّر نسخ البروفايل</string>
+    <string name="link_copied">تم نسخ الرابط</string>
 </resources>

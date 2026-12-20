@@ -62,6 +62,14 @@ case "${1:-}" in
    case "$name:$host:$port" in *'|'*) continue;; esac
    printf '%s|%s|%s:%s\n' "$id" "$name" "$host" "$port"
   done;;
+ export-link)
+  id=${2:-}
+  valid_id "$id" || exit 1
+  file="$P/$id.profile"
+  [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+  # Reject lines exceeding CoreClient's capture limit instead of truncating credentials.
+  awk 'NR > 2 || length($0) > 650 {bad=1} {line[NR]=$0}
+       END {if (bad || NR!=2) exit 1; print line[1]; print line[2]; print "END_PROFILE"}' "$file";;
  save)
   IFS= read -r name || exit 1
   IFS= read -r raw || exit 1

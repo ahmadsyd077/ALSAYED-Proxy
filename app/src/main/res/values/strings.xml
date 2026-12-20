@@ -118,4 +118,10 @@
     <string name="notice_minimal">Auto reconnect keeps a basic service notification.</string>
     <string name="notice_open">Open app</string>
     <string name="notice_stop_blocked">Could not disconnect safely. Check the current session and hotspot in the app.</string>
+    <string name="link_copy">Copy SOCKS5 link</string>
+    <string name="link_paste">Paste SOCKS5 link</string>
+    <string name="link_warning">This link includes any saved username and password. Copy it to the clipboard only if you trust the destination.</string>
+    <string name="link_invalid">Invalid or unsupported SOCKS5 link</string>
+    <string name="link_failed">Could not copy this profile</string>
+    <string name="link_copied">Link copied</string>
 </resources>

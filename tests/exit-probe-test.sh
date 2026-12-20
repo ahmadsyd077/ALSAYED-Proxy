@@ -70,6 +70,12 @@ expect 'EXIT_COUNTRY=DE'
 expect 'EXIT_IP=203.0.113.20'
 expect 'LATENCY_MS=250'
 cmp "$T/config.json" "$T/original"
+sh "$T/bridge" export-link "$a" > "$T/export"
+{ cat "$T/profiles/$a.profile"; echo END_PROFILE; } > "$T/expected"
+cmp "$T/export" "$T/expected"
+if sh "$T/bridge" export-link "../invalid"; then exit 1; fi
+sh "$T/bridge" list > "$T/list"
+if grep -q 'secret' "$T/list"; then exit 1; fi
 cp "$T/profiles/$a.profile" "$T/profiles/$b.profile"
 run active-test
 expect 'ACTIVE_PROFILE='

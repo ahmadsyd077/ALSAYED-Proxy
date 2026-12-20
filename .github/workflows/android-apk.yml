@@ -45,6 +45,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rc-test"
           javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/ReconnectPolicy.java tests/ReconnectPolicyTest.java
           java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.ReconnectPolicyTest
+      - name: SOCKS5 link tests
+        run: |
+          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/ProfileLink.java tests/ProfileLinkTest.java
+          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.ProfileLinkTest
       - name: Build APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Upload APK

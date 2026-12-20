@@ -801,6 +801,8 @@ class StudioActivity : ComponentActivity() {
                             DropdownMenuItem(text = { Text(stringResource(R.string.profile_edit)) },
                                 leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                                 onClick = { menu = false; editing = item; form = true })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.link_copy)) },
+                                enabled = !busy, onClick = { menu = false; copyProfileLink(item) })
                             DropdownMenuItem(text = { Text(stringResource(R.string.profile_duplicate)) },
                                 leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                                 onClick = { menu = false; actionProfile("duplicate", item) })
@@ -973,6 +975,22 @@ class StudioActivity : ComponentActivity() {
         }
     }
 
+    private fun copyProfileLink(item: ProxyEntry) {
+        if (busy) return
+        ask(getString(R.string.link_warning)) {
+            busy = true
+            core.profile("export-link", item.id) { result ->
+                busy = false
+                if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@profile
+                val link = if (result.ok) ProfileLink.fromBridge(result.output) else null
+                val copied = link != null && runCatching { copySensitive(link) }.isSuccess
+                android.widget.Toast.makeText(this,
+                    if (copied) R.string.link_copied else R.string.link_failed,
+                    android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun copySensitive(text: String) {
         val clip = ClipData.newPlainText("AlSayed private URL", text)
         if (Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply {
@@ -1055,6 +1073,26 @@ class StudioActivity : ComponentActivity() {
                 Text(stringResource(if (entry == null) R.string.add_proxy else R.string.edit_proxy),
                     fontSize = 25.sp, color = White, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(19.dp))
+                if (entry == null) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        val parsed = runCatching {
+                            val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+                            val value = clip?.getItemAt(0)?.text?.toString()?.trim()
+                            ProfileLink.parse(value)
+                        }.getOrNull()
+                        if (parsed == null) {
+                            android.widget.Toast.makeText(this@StudioActivity, R.string.link_invalid,
+                                android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            visible = false
+                            name = parsed.name
+                            host = parsed.host
+                            port = parsed.port
+                            username = parsed.username
+                            password = parsed.password
+                        }
+                    }) { Text(stringResource(R.string.link_paste)) }
+                }
                 OutlinedTextField(value = name, onValueChange = { name = it },
                     label = { Text(stringResource(R.string.profile_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(11.dp))
