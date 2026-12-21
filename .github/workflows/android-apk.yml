@@ -83,14 +83,7 @@ jobs:
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Verify tunnel packaging
         run: |
-          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -E '^lib/[^/]+/libhev-socks5-tunnel.so
-        uses: actions/upload-artifact@v4
-        with:
-          name: ALSAYED-Proxy-debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
- > "$RUNNER_TEMP/vpn-abis"
+          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -E '^lib/[^/]+/libhev-socks5-tunnel[.]so$' > "$RUNNER_TEMP/vpn-abis"
           test "$(wc -l < "$RUNNER_TEMP/vpn-abis")" = 4
       - name: Upload APK
         uses: actions/upload-artifact@v4
