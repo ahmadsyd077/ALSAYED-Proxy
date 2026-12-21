@@ -153,7 +153,8 @@ class StudioActivity : ComponentActivity() {
         val next = termsState.save(checked, share, System.currentTimeMillis())
         legalPrefs.edit().putInt("version", ConsentState.VERSION)
             .putLong("accepted-at", next.acceptedAt)
-            .putBoolean("share-selected", next.sharing)
+            .remove("share-selected")
+            .putBoolean("share-record-metadata", next.sharing)
             .putLong("sharing-changed-at", next.sharingChangedAt).apply()
         termsState = next
         if (first && resumed) resumeDashboard()
@@ -329,7 +330,7 @@ class StudioActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         termsState = ConsentState(legalPrefs.getInt("version", 0), legalPrefs.getLong("accepted-at", 0),
-            legalPrefs.getBoolean("share-selected", false), legalPrefs.getLong("sharing-changed-at", 0))
+            legalPrefs.getBoolean("share-record-metadata", false), legalPrefs.getLong("sharing-changed-at", 0))
         tab = savedInstanceState?.getInt("page")?.coerceIn(0, 2)
             ?: if (intent.action == HotspotNoticeService.OPEN) 1 else 0
         savedInstanceState?.let { saved ->

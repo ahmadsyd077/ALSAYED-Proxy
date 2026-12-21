@@ -1,8 +1,8 @@
 package com.alsayed.proxy;
 
-/** Local choices for this document version. No network or account access. */
+/** Local preference for a generated record ID and creation time only. Never authorizes access to a proxy or its credentials. */
 final class ConsentState {
-    static final int VERSION = 1;
+    static final int VERSION = 2;
     final long acceptedAt;
     final boolean sharing;
     final long sharingChangedAt;
