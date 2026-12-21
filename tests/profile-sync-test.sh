@@ -50,3 +50,5 @@ apply "$remove"
 grep -qx "1 $a" "$T/tether-policy"
 [ -z "$(find "$p" -name '.sync.*')" ]
 echo 'PASS: staged sync, original IDs and transport, auth, stale edits, active and assigned guards'
+
+sh tests/audit-063.sh

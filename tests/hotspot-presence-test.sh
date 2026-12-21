@@ -147,3 +147,24 @@ echo 'wlan2 - TetheredState' > "$T/links"
 rm "$T/stations" "$T/neigh"
 if sh -s < "$T/read" > "$T/result" || grep -q HS_END "$T/result"; then exit 1; fi
 echo 'PASS: USB and AP together, changed and repair states, failed reads distinct from zero'
+
+# Inspect fallbacks on ROMs where Android and driver association reports differ.
+printf 'wlan2 - TetheredState\n' > "$T/links"
+printf '192.168.1.4 lladdr %s REACHABLE\n192.168.1.5 lladdr %s STALE\n' "$a" "$b" > "$T/neigh"
+export HS_COMPARE=1
+: > "$T/stations"
+run 0
+if grep -qx 'HS_ANDROID 2' "$T/result"; then echo 'AUDIT CONFLICT: successful but empty station list masks Android count of two'; fi
+rm "$T/stations"
+sed -i 's/size(): 2$/size(): 0/' "$T/wifi"
+run 1
+if grep -qx 'HS_ANDROID 0' "$T/result"; then echo 'AUDIT CONFLICT: cached reachable entry survives Android count of zero without ARP'; fi
+printf 'Station %s (on wlan2)\n' "$a" > "$T/stations"
+printf 'Dump of SoftApManager id=10\nmApInterfaceName: wlan2\nmIfaceIsUp: true\ngetConnectedClientList().size(): 1\n' > "$T/wifi"
+for state in HS_OFF HS_ON HS_REPAIR HS_CHANGED; do
+ sed -i "s/^HS_\(OFF\|ON\|REPAIR\|CHANGED\)$/$state/" "$T/snapshot"
+ run 1
+ grep -qx 'HS_ANDROID 1' "$T/result"
+ grep -qx "CLIENT $a .*" "$T/result"
+done
+echo 'AUDIT OK: consistent single client in all four routing states'

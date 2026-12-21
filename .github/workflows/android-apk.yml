@@ -101,3 +101,17 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Android lint audit
+        run: |
+          gradle :app:lintDebug --no-daemon > "$RUNNER_TEMP/audit-lint.log" 2>&1 || tail -20 "$RUNNER_TEMP/audit-lint.log"
+          python3 - <<'PY'
+          import collections,xml.etree.ElementTree as ET
+          rows=ET.parse('app/build/reports/lint-results-debug.xml').findall('issue')
+          print('AUDIT LINT:',collections.Counter(row.get('severity') for row in rows))
+          print('AUDIT LINT IDS:',collections.Counter(row.get('id') for row in rows))
+          for row in rows:
+              if row.get('severity') in ('Error','Fatal'):
+                  loc=row.find('location')
+                  print('AUDIT ERROR:',row.get('id'),loc.get('file').split('/')[-1],loc.get('line'),row.get('message')[:130])
+          PY
