@@ -980,32 +980,94 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun DnsProviderCard() {
-        var selected by remember { mutableStateOf("") }
         val tool = "sh /data/adb/alsayed-proxy/tool.sh"
-        val choices = mapOf("google" to "Google", "cloudflare" to "Cloudflare", "quad9" to "Quad9")
-        LaunchedEffect(installed, setupRunning) {
-            if (installed && !setupRunning) core.execute("$tool dns-read") { reply ->
-                selected = choices.keys.firstOrNull { "DNS_PROVIDER=$it" in reply.output.lines() } ?: "unknown"
+        val providers = mapOf("google" to "Google", "cloudflare" to "Cloudflare",
+            "quad9" to "Quad9", "custom" to stringResource(R.string.dns_custom))
+        val protocols = mapOf("https" to "DoH", "tls" to "DoT", "udp" to "UDP", "tcp" to "TCP")
+        var saved by remember { mutableStateOf("") }
+        var provider by remember { mutableStateOf("google") }
+        var proto by remember { mutableStateOf("https") }
+        var ip by remember { mutableStateOf("") }
+        var port by remember { mutableStateOf("") }
+        var host by remember { mutableStateOf("") }
+        var path by remember { mutableStateOf("/dns-query") }
+        LaunchedEffect(installed, setupRunning, busy) {
+            if (setupRunning) saved = ""
+            if (installed && !setupRunning && !busy && saved.isEmpty()) {
+                core.execute("$tool dns-options") { reply ->
+                    val spec = reply.output.lines().singleOrNull { it.startsWith("DNS_OPTIONS=") }
+                        ?.substringAfter('=') ?: ""
+                    val fields = spec.split('|')
+                    if (reply.ok && fields.size == 6 && fields[0] in providers && fields[1] in protocols) {
+                        provider = fields[0]
+                        proto = fields[1]
+                        if (provider == "custom") {
+                            ip = fields[2]
+                            port = fields[3]
+                            host = fields[4].takeUnless { it == "-" } ?: ""
+                            path = fields[5].takeUnless { it == "-" } ?: "/dns-query"
+                        }
+                        saved = spec
+                    } else saved = "unknown"
+                }
             }
         }
+        val ready = installed && saved.contains('|')
+        val enabled = ready && !connected && !busy
+        val secure = proto == "https" || proto == "tls"
+        val defaultPort = when (proto) { "https" -> "443"; "tls" -> "853"; else -> "53" }
+        val spec = if (provider == "custom") listOf(provider, proto, ip.trim(),
+            port.trim().ifEmpty { defaultPort }, if (secure) host.trim() else "-",
+            if (proto == "https") path.trim() else "-").joinToString("|")
+            else "$provider|$proto|-|-|-|-"
         Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.doh_title), color = White, fontWeight = FontWeight.Bold)
-                Text(stringResource(if (selected == "unknown" || !installed) R.string.doh_update
+                Text(stringResource(if (saved == "unknown" || !installed) R.string.doh_update
                     else R.string.doh_hint), color = Secondary, fontSize = 13.sp)
-                choices.forEach { (key, label) ->
-                    val enabled = installed && !connected && !busy && selected in choices && selected != key
-                    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) {
-                        busy = true
-                        core.execute("$tool dns-save $key") { reply ->
-                            busy = false
-                            if (reply.ok) selected = key else dialog = getString(R.string.doh_failed)
-                        }
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = selected == key, onClick = null,
-                            enabled = enabled || selected == key, modifier = Modifier.padding(12.dp))
-                        Text(label, color = White)
+                if (ready) {
+                    DnsChoice(providers, provider, enabled) { provider = it }
+                    DnsChoice(protocols, proto, enabled) { if (proto != it) port = ""; proto = it }
+                    if (!secure) Text(stringResource(R.string.dns_plain), color = Coral, fontSize = 13.sp)
+                    if (provider == "custom") {
+                        OutlinedTextField(ip, { ip = it }, enabled = enabled, singleLine = true,
+                            label = { Text("IPv4") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(port, { port = it }, enabled = enabled, singleLine = true,
+                            label = { Text(stringResource(R.string.port) + " ($defaultPort)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth())
+                        if (secure) OutlinedTextField(host, { host = it }, enabled = enabled, singleLine = true,
+                            label = { Text(stringResource(R.string.dns_host)) }, modifier = Modifier.fillMaxWidth())
+                        if (proto == "https") OutlinedTextField(path, { path = it }, enabled = enabled,
+                            singleLine = true, label = { Text(stringResource(R.string.dns_path)) },
+                            modifier = Modifier.fillMaxWidth())
                     }
+                    Button(enabled = enabled && saved != spec, onClick = {
+                        if (spec.length > 540 || !spec.matches(Regex("[a-zA-Z0-9./_|-]+")) || spec.count { it == '|' } != 5) {
+                            dialog = getString(R.string.doh_failed)
+                        } else {
+                            busy = true
+                            core.execute("$tool dns-configure", stdin = spec + "\n") { reply ->
+                                busy = false
+                                if (reply.ok) saved = spec else dialog = getString(R.string.doh_failed)
+                            }
+                        }
+                    }) { Text(stringResource(R.string.dns_save)) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun DnsChoice(options: Map<String, String>, value: String, enabled: Boolean, select: (String) -> Unit) {
+        var expanded by remember { mutableStateOf(false) }
+        Box {
+            OutlinedButton(enabled = enabled, onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(options.getValue(value) + " ▾")
+            }
+            DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+                options.forEach { (key, label) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { expanded = false; select(key) })
                 }
             }
         }

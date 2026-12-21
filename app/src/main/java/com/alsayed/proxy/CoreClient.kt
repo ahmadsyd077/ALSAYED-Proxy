@@ -14,7 +14,7 @@ data class CoreReply(val ok: Boolean, val output: String)
 class CoreClient(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val base = "/data/adb/alsayed-proxy"
-    private val installerDigest = "ffb0ad3596d32d9ecaf2dfd07f7e409568b3ccde559440031861623015b83672"
+    private val installerDigest = "301d22d8f7a8ab796801cb14939949a05d9933266dbac7fe1493e22cad5de89a"
 
     fun execute(command: String, stdin: String? = null, seconds: Long = 90, callback: (CoreReply) -> Unit) {
         thread {

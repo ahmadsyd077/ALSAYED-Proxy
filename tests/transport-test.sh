@@ -70,3 +70,39 @@ touch "$BASE/active"
 if dns_save quad9; then exit 1; fi
 [ "$(cat "$BASE/dns-provider")" = google ]
 echo "PASS: DNS choices, outbound isolation and active guard"
+
+rm "$BASE/active"
+cp "$CFG.new" "$CFG"
+for protocol in udp tcp tls https; do
+ for resolver in google quad9 cloudflare custom; do
+  choice="$resolver|$protocol|-|-|-|-"
+  if [ "$resolver" = custom ]; then
+   hostname=-; url=-
+   case "$protocol" in tls|https) hostname=dns.example.org;; esac
+   if [ "$protocol" = https ]; then url=/custom-query; fi
+   choice="custom|$protocol|192.0.2.10|5353|$hostname|$url"
+  fi
+  dns_save "$choice"
+  apply_dns "$CFG"
+  python3 - "$CFG" "$protocol" "$resolver" <<'PY'
+import sys,json
+_,file,protocol,resolver=sys.argv
+config=json.load(open(file))
+s=config["dns"]["servers"][0]
+assert s["type"]==protocol and s["detour"]=="proxy"
+assert s["server_port"]==(5353 if resolver=="custom" else dict(https=443,tls=853,tcp=53,udp=53)[protocol])
+assert ("tls" in s)==(protocol in ["https","tls"])
+assert ("path" in s)==(protocol=="https")
+if resolver=="custom":
+ assert s["server"]=="192.0.2.10"
+ if "tls" in s: assert s["tls"]==dict(enabled=True,server_name="dns.example.org")
+ if "path" in s: assert s["path"]=="/custom-query"
+assert config["outbounds"][0]["server"]=="8.8.8.8"
+PY
+ done
+done
+for bad in 'custom|tls|1.1.1.1|853||-' 'custom|udp|300.2.3.4|53|-|-' 'custom|tcp|1.1.1.1|65536|-|-' 'custom|https|1.1.1.1|443|dns.example|bad' 'custom|udp|1.1.1.1|0|-|-' 'google|evil|-|-|-|-'; do
+ if dns_save "$bad"; then echo "unexpected acceptance: $bad"; exit 1; fi
+done
+[ "$(cat "$BASE/dns-provider")" = "$choice" ]
+echo "PASS: 16 DNS combinations and invalid settings"

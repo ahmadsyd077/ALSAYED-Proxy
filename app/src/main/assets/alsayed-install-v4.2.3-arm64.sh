@@ -482,33 +482,67 @@ engine_test(){
 
 # Restrict forwarded application traffic only. DNS and control probes still use proxy TCP.
 dns_provider(){
- provider=google
- if [ -f "$BASE/dns-provider" ]; then provider=$(cat "$BASE/dns-provider") || return 1; fi
- case "$provider" in
-  google) dns_ip=8.8.8.8; dns_host=dns.google;;
-  cloudflare) dns_ip=1.1.1.1; dns_host=cloudflare-dns.com;;
-  quad9) dns_ip=9.9.9.9; dns_host=dns.quad9.net;;
-  *) return 1;;
- esac
+ spec=google
+ if [ "$#" -gt 0 ]; then spec=$1
+ elif [ -f "$BASE/dns-provider" ]; then spec=$(cat "$BASE/dns-provider") || return 1
+ fi
+ case "$spec" in google|cloudflare|quad9) spec="$spec|https|-|-|-|-";; esac
+ case "$spec" in *[!a-zA-Z0-9._/\|\-]*) return 1;; esac
+ IFS='|' read -r provider proto dns_ip dns_port dns_host dns_path <<END_SPEC
+$spec
+END_SPEC
+ case "$proto" in https) default_port=443;; tls) default_port=853;; udp|tcp) default_port=53;; *) return 1;; esac
+ if [ "$provider" = custom ]; then
+  printf '%s\n' "$spec" | awk -F'[|]' '
+   NF!=6 || $4 !~ /^[1-9][0-9]*$/ || length($4)>5 || $4+0>65535 {exit 1}
+   split($3,ip,"[.]")!=4 {exit 1}
+   {for(i=1;i<=4;i++) if(ip[i]!~/^(0|[1-9][0-9]*)$/ || length(ip[i])>3 || ip[i]+0>255) exit 1}
+   $2=="tls" || $2=="https" {
+    if(length($5)<1 || length($5)>253) exit 1
+    n=split($5,h,"[.]")
+    for(i=1;i<=n;i++) if(length(h[i])>63 || h[i]!~/^[a-zA-Z0-9][a-zA-Z0-9-]*$/ || h[i]~/-$/) exit 1
+   }
+   $2=="https" && ($6 !~ /^\/[a-zA-Z0-9._\/-]*$/ || length($6)>200) {exit 1}
+   $2!="https" && $6!="-" {exit 1}
+   ($2=="udp" || $2=="tcp") && $5!="-" {exit 1}
+  ' || return 1
+ else
+  [ "$spec" = "$provider|$proto|-|-|-|-" ] || return 1
+  dns_port=$default_port
+  dns_path=/dns-query
+  case "$provider" in
+   google) dns_ip=8.8.8.8; dns_host=dns.google;;
+   cloudflare) dns_ip=1.1.1.1; dns_host=cloudflare-dns.com;;
+   quad9) dns_ip=9.9.9.9; dns_host=dns.quad9.net;;
+   *) return 1;;
+  esac
+ fi
 }
 dns_save(){
  [ ! -e "$BASE/active" ] && [ ! -e "$BASE/transition" ] || return 1
- case "$1" in google|cloudflare|quad9) ;; *) return 1;; esac
+ dns_provider "$1" || return 1
  printf '%s\n' "$1" > "$BASE/dns-provider.tmp" && mv "$BASE/dns-provider.tmp" "$BASE/dns-provider"
 }
 apply_dns(){
  [ -f "$BASE/dns-provider" ] || return 0
  dns_provider || return 1
- # Limit rewriting to the managed DoH block, never the outbound server.
- awk -v ip="$dns_ip" -v host="$dns_host" '
+ awk -v ip="$dns_ip" -v host="$dns_host" -v proto="$proto" -v port="$dns_port" -v path="$dns_path" '
  /^ "dns":\{$/ {d=1}
  /^ },$/ {d=0}
- d && /"tag":"remote-dns"/ {tag++}
- d && /"type":"https"/ {https++}
- d && /^   "server":"[0-9.]+",$/ {n++; $0="   \"server\":\"" ip "\","}
- d && /^    "server_name":"[a-z0-9.-]+"$/ {m++; $0="    \"server_name\":\"" host "\""}
+ d && /^  "servers":\[\{$/ {inside=1; n++; print; next}
+ inside && /^  \}\],$/ {
+  inside=0
+  print "   \"type\":\"" proto "\","
+  print "   \"tag\":\"remote-dns\","
+  print "   \"server\":\"" ip "\","
+  print "   \"server_port\":" port ","
+  if(proto=="https") print "   \"path\":\"" path "\","
+  if(proto=="https" || proto=="tls") print "   \"tls\":{\"enabled\":true,\"server_name\":\"" host "\"},"
+  print "   \"detour\":\"proxy\""
+ }
+ inside {if($0~/\"tag\":\"remote-dns\"/) tag++; next}
  {print}
- END {if(tag!=1 || https!=1 || n!=1 || m!=1) exit 1}
+ END {if(tag!=1 || n!=1 || inside) exit 1}
  ' "$1" > "$1.dns" && "$BIN" check -c "$1.dns" && mv "$1.dns" "$1" || {
   rm -f "$1.dns"; return 1
  }
@@ -1150,6 +1184,8 @@ case "${1:-menu}" in
  test-profile) TEST_ONLY=1 change;;
  dns-save) dns_save "$2";;
  dns-read) dns_provider && echo "DNS_PROVIDER=$provider";;
+ dns-options) dns_provider && echo "DNS_OPTIONS=$spec";;
+ dns-configure) IFS= read -r request && dns_save "$request";;
  switch-profile) switch_profile;;
  switch-transport)
   case "${2:-}" in tcp|udp|uot) transport=$2;; *) exit 1;; esac
