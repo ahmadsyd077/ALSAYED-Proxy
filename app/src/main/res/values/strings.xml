@@ -352,4 +352,18 @@
     <string name="hs_auto_manual">Automatic start was unavailable. Open Android settings, enable the hotspot and retry routing?</string>
     <string name="hs_auto_check">Could not confirm hotspot cleanup. Check the hotspot and routing status before retrying. Open Android settings?</string>
     <string name="hs_unidentified">Waiting for device details · %1$d</string>
+    <string name="terms_title">Terms of Use and Privacy Policy</string>
+    <string name="terms_accept">I agree to the</string>
+    <string name="terms_preferences">Review terms and manage your choices</string>
+    <string name="terms_use">1. Use of the app</string>
+    <string name="terms_use_body">Use only networks, devices and proxy services you have permission to manage. Keep your profile links private because they can contain passwords.</string>
+    <string name="terms_network">2. Connections and permissions</string>
+    <string name="terms_network_body">Android asks for VPN permission to route phone traffic. Proxy injection and hotspot routing require root. Your chosen route determines which traffic goes through the proxy. Connection tests contact external services to check the public IP and response time.</string>
+    <string name="terms_storage">3. Local data</string>
+    <string name="terms_storage_body">The app stores profiles, settings and saved hotspot rules on this device. VPN and injection modes can use the same local profiles. The app records the terms version, acceptance time and your sharing choice on this device.</string>
+    <string name="terms_admin">4. Sharing profiles with administrators (optional)</string>
+    <string name="terms_admin_body">Sharing a selected profile would allow the administrator to view its server address, port, username and password, use it to connect and receive updates. This version only saves your preference on this device. It sends no profiles to administrators.</string>
+    <string name="terms_share">I agree to share profiles</string>
+    <string name="terms_choices">5. Your choices</string>
+    <string name="terms_choices_body">You can use the app without sharing profiles. Choose Done to keep your selection or go back to discard changes. You can change your choice later in Settings under Terms of Use and Privacy Policy.</string>
 </resources>

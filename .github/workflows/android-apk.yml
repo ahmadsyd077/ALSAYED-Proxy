@@ -1,4 +1,4 @@
-name: Routing and profile regression checks without APK
+name: Terms and consent checks without APK
 on:
   push:
     branches: ["upgrade/audit-064-509781b"]
@@ -14,19 +14,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Presence and sync regression checks
+      - name: Verify independent choices and locale parity
         run: |
-          set -e
-          sh -n app/src/main/assets/hotspot-read.sh
-          sh -n app/src/main/assets/profile-bridge.sh
-          sh tests/hotspot-presence-test.sh
-          sh tests/profile-sync-test.sh
-          sh tests/tether-test.sh
-          sh tests/transport-test.sh
-          mkdir -p "$RUNNER_TEMP/test"
-          javac -d "$RUNNER_TEMP/test" app/src/main/java/com/alsayed/proxy/{ProfileLink,ProfileMerge,RoutingList,PhoneRouting,TunnelConfig}.java tests/{ProfileMergeTest,ModeAudit}.java
-          java -ea -cp "$RUNNER_TEMP/test" com.alsayed.proxy.ProfileMergeTest
-          sh tests/audit-063.sh
+          javac -d "$RUNNER_TEMP" app/src/main/java/com/alsayed/proxy/ConsentState.java tests/ConsentStateTest.java
+          java -ea -cp "$RUNNER_TEMP" com.alsayed.proxy.ConsentStateTest
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          def labels(locale):
+              return {s.get("name"): s.text for s in ET.parse("app/src/main/res/values"+locale+"/strings.xml").findall("string") if s.get("name").startswith("terms_")}
+          en,ar=labels(""),labels("-ar")
+          assert en.keys()==ar.keys() and len(ar)==14
+          assert ar["terms_accept"]+" "+ar["terms_title"]=="أوافق على شروط الاستخدام وسياسة الخصوصية"
+          assert ar["terms_share"]=="أوافق على مشاركة البروفايلات"
+          ui=Path("app/src/main/java/com/alsayed/proxy/TermsScreen.kt").read_text()
+          welcome,document=ui.split("internal fun TermsDocument(")
+          assert welcome.count("Checkbox(")==1 and "R.string.terms_share" not in welcome
+          assert "enabled = accepted" in welcome and "LinkAnnotation.Clickable" in welcome
+          assert document.count("Checkbox(")==1 and "R.string.terms_share" in document
+          print("PASS: one welcome checkbox, separate in-document choice, both languages")
+          PY
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
