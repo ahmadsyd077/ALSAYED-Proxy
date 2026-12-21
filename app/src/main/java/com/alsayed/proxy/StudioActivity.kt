@@ -849,6 +849,7 @@ class StudioActivity : ComponentActivity() {
             ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
                 ask(getString(R.string.setup_confirm)) { beginSetup() }
             }
+            NetworkOptionsCard()
             LanBypassCard()
             DnsProviderCard()
             DnsPolicyCard()
@@ -951,6 +952,49 @@ class StudioActivity : ComponentActivity() {
                     it.matches(Regex("http://127\\.0\\.0\\.1:8787/#[0-9a-f]{64}"))
                 }?.takeIf { r.ok }
                 if (privateWebUrl == null) dialog = getString(R.string.web_unavailable)
+            }
+        }
+    }
+
+    @Composable
+    private fun NetworkOptionsCard() {
+        val tool = "sh /data/adb/alsayed-proxy/tool.sh"
+        var flags by remember { mutableStateOf("") }
+        LaunchedEffect(installed, setupRunning, busy) {
+            if (!installed || setupRunning) flags = ""
+            if (installed && !setupRunning && !busy && flags.isEmpty()) {
+                core.execute("$tool options-read") { reply ->
+                    val result = reply.output.lines().singleOrNull { it.matches(Regex("OPTIONS=[01]{3}")) }
+                    flags = if (reply.ok && result != null) result.substringAfter('=') else "unknown"
+                }
+            }
+        }
+        val titles = listOf(R.string.net_quic, R.string.net_sniff, R.string.net_fast)
+        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text(stringResource(R.string.net_options), color = White, fontWeight = FontWeight.Bold)
+                if (flags.length == 3) {
+                    titles.forEachIndexed { index, title ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(title), Modifier.weight(1f), color = White)
+                            Switch(checked = flags[index] == '1', enabled = !busy && !connected,
+                                onCheckedChange = { checked ->
+                                    val next = flags.replaceRange(index, index + 1, if (checked) "1" else "0")
+                                    busy = true
+                                    core.execute("$tool options-save $next") { reply ->
+                                        busy = false
+                                        if (reply.ok) flags = next else dialog = getString(R.string.net_failed)
+                                    }
+                                })
+                        }
+                    }
+                    Text(stringResource(R.string.net_hint), color = Secondary, fontSize = 13.sp)
+                    if (flags[1] == '0') Text(stringResource(if (flags[0] == '1')
+                        R.string.net_quic_only else R.string.net_port), color = Secondary, fontSize = 13.sp)
+                    if (flags[2] == '1') Text(stringResource(R.string.net_fast_hint), color = Secondary, fontSize = 13.sp)
+                } else if (flags == "unknown" || !installed) {
+                    Text(stringResource(R.string.net_update), color = Secondary, fontSize = 13.sp)
+                } else LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
     }

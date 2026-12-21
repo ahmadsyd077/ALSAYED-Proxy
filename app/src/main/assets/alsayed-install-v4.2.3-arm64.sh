@@ -585,6 +585,46 @@ apply_dns(){
   rm -f "$1.dns"; return 1
  }
 }
+# Three bits: block detected QUIC, general sniffing, TCP Fast Open.
+options_read(){
+ options=010
+ if [ -f "$BASE/network-options" ]; then options=$(cat "$BASE/network-options") || return 1; fi
+ case "$options" in [01][01][01]) return 0;; *) return 1;; esac
+}
+options_save(){
+ [ ! -e "$BASE/active" ] && [ ! -e "$BASE/transition" ] || return 1
+ case "$1" in [01][01][01]) ;; *) return 1;; esac
+ printf '%s\n' "$1" > "$BASE/network-options.tmp" && mv "$BASE/network-options.tmp" "$BASE/network-options"
+}
+apply_options(){
+ [ -f "$BASE/network-options" ] || return 0
+ options_read || return 1
+ awk -v bits="$options" '
+ BEGIN {block=substr(bits,1,1)+0; sniff=substr(bits,2,1)+0; fast=substr(bits,3,1)+0}
+ /^  "tcp_fast_open":true,$/ {next}
+ /^  "version":"5",$/ {
+  socks++; print
+  if(fast) print "  \"tcp_fast_open\":true,"
+  next
+ }
+ /^   \{"action":"sniff"\},$/ {next}
+ /^   \{"network":"udp","action":"sniff","sniffer":\["quic"\]\},$/ {next}
+ /^   \{"protocol":"quic","action":"reject"\},$/ {next}
+ /^   \{("protocol":"dns"|"port":53),"action":"hijack-dns"\},?$/ {
+  dns++
+  if(sniff) print "   {\"action\":\"sniff\"},"
+  else if(block) print "   {\"network\":\"udp\",\"action\":\"sniff\",\"sniffer\":[\"quic\"]},"
+  if(block) print "   {\"protocol\":\"quic\",\"action\":\"reject\"},"
+  matchkey=(sniff ? "\"protocol\":\"dns\"" : "\"port\":53")
+  print "   {" matchkey ",\"action\":\"hijack-dns\"}" ($0~/,$/ ? "," : "")
+  next
+ }
+ {print}
+ END {if(socks!=1 || dns!=1) exit 1}
+ ' "$1" > "$1.options" && "$BIN" check -c "$1.options" && mv "$1.options" "$1" || {
+  rm -f "$1.options"; return 1
+ }
+}
 apply_transport(){
  case "$transport" in
   both) return 0;;
@@ -704,7 +744,7 @@ change(){
  }
 }
 JSON
- apply_dns "$CFG.new" && apply_transport || { rm -f "$CFG.new" "$CFG.transport"; return 1; }
+ apply_dns "$CFG.new" && apply_transport && apply_options "$CFG.new" || { rm -f "$CFG.new" "$CFG.transport"; return 1; }
 
  if [ "${TEST_ONLY:-0}" = 2 ]; then
  if "$BIN" check -c "$CFG.new" && timeout 30 "$BIN" -c "$CFG.new" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace &&
@@ -978,7 +1018,7 @@ start(){
  }
 
  [ -f "$CFG" ] || change || return 1
- apply_dns "$CFG" || return 1
+ apply_dns "$CFG" && apply_options "$CFG" || return 1
 
  "$BIN" check -c "$CFG" || return 1
  [ "${PRECHECKED:-0}" = 1 ] || timeout 30 "$BIN" -c "$CFG" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace || return 1
@@ -1279,6 +1319,8 @@ case "${1:-menu}" in
  test-profile) TEST_ONLY=1 change;;
  dns-save) dns_save "$2";;
  dns-read) dns_provider && echo "DNS_PROVIDER=$provider";;
+ options-read) options_read && echo "OPTIONS=$options";;
+ options-save) options_save "$2";;
  lan-read) lan_read && echo "LAN=$LAN_MODE";;
  lan-save) lan_save "$2";;
  dns-policy-read)

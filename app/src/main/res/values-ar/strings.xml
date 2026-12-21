@@ -176,4 +176,14 @@
     <string name="lan_hint">اتصل مباشرة بأجهزة IPv4 على شبكة Wi-Fi أو إيثرنت موثوقة. أعد الاتصال بعد تغيير الشبكة.</string>
     <string name="lan_connected">افصل الاتصال لتعديل هذا الخيار. أعد الاتصال بعد تغيير الشبكة.</string>
     <string name="lan_failed">تعذّر حفظ إعداد الشبكة المحلية. افصل الاتصال وتحقّق من الروت.</string>
+    <string name="net_options">إعدادات الاتصال المتقدمة</string>
+    <string name="net_quic">حظر اتصالات QUIC المكتشفة</string>
+    <string name="net_sniff">التعرّف على البروتوكولات (Sniffing)</string>
+    <string name="net_fast">TCP Fast Open</string>
+    <string name="net_hint">افصل الاتصال للتعديل. تسري الخيارات على جميع البروفايلات عند الاتصال التالي.</string>
+    <string name="net_port">عند تعطيل التعرّف يقتصر اعتراض DNS على المنفذ 53.</string>
+    <string name="net_quic_only">يبقى فحص QUIC فقط لتطبيق الحظر، ويقتصر اعتراض DNS على المنفذ 53.</string>
+    <string name="net_fast_hint">يتطلب دعمًا متوافقًا. عطّله إذا فشل الاتصال.</string>
+    <string name="net_failed">تعذّر الحفظ. افصل الاتصال وتحقق من الروت.</string>
+    <string name="net_update">ثبّت المحرك أو حدّثه لاستخدام هذه الإعدادات.</string>
 </resources>

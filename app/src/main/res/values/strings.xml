@@ -176,4 +176,14 @@
     <string name="lan_hint">Reach local IPv4 devices directly on trusted Wi-Fi or Ethernet. Reconnect after switching networks.</string>
     <string name="lan_connected">Disconnect to change this setting. Reconnect after changing networks.</string>
     <string name="lan_failed">Could not save LAN settings. Disconnect and check root.</string>
+    <string name="net_options">Advanced connection settings</string>
+    <string name="net_quic">Block detected QUIC</string>
+    <string name="net_sniff">Protocol sniffing</string>
+    <string name="net_fast">TCP Fast Open</string>
+    <string name="net_hint">Disconnect to edit. Applies to all profiles on the next connection.</string>
+    <string name="net_port">With sniffing off, DNS interception is limited to port 53.</string>
+    <string name="net_quic_only">Only QUIC detection remains active. DNS interception uses port 53.</string>
+    <string name="net_fast_hint">Requires compatible TCP support. Turn off if connections fail.</string>
+    <string name="net_failed">Unable to save. Check root and disconnect first.</string>
+    <string name="net_update">Install or update the core to use these settings.</string>
 </resources>

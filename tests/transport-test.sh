@@ -134,3 +134,41 @@ d=json.load(open(sys.argv[1]))['dns']
 assert len(d['servers'])==1 and 'rules' not in d and 'disable_cache' not in d
 PY
 echo "PASS: DNS cache, FakeIP, ordered rules, invalid edits and reset"
+
+options_read
+[ "$options" = 010 ]
+if options_save 222; then exit 1; fi
+for transport in both tcp udp uot; do
+ for bits in 000 001 010 011 100 101 110 111; do
+  options_save "$bits"
+  TEST_ONLY=2 change <<EOF >/dev/null
+192.0.2.10:1080
+EOF
+  cp "$CFG.new" "$T/check"
+  apply_options "$CFG.new"
+  cmp "$CFG.new" "$T/check"
+  python3 - "$CFG.new" "$bits" "$transport" <<'PY'
+import json,sys
+_,file,bits,mode=sys.argv
+block,sniff,fast=map(int,bits)
+c=json.load(open(file))
+out=c['outbounds'][0]
+assert out.get('tcp_fast_open',False)==fast
+assert out.get('udp_over_tcp',False)==(mode=='uot')
+rules=c['route']['rules']
+if sniff:
+ assert rules.pop(0)==dict(action='sniff')
+elif block:
+ assert rules.pop(0)==dict(network='udp',action='sniff',sniffer=['quic'])
+if block: assert rules.pop(0)==dict(protocol='quic',action='reject')
+assert rules.pop(0)==(dict(protocol='dns',action='hijack-dns') if sniff else dict(port=53,action='hijack-dns'))
+assert rules==([dict(network={'tcp':'udp','udp':'tcp'}[mode],action='reject')] if mode in ['tcp','udp'] else [])
+PY
+ done
+done
+options_save 010
+apply_options "$CFG.new"
+! grep -q 'tcp_fast_open\|"protocol":"quic"' "$CFG.new"
+touch "$BASE/active"
+if options_save 111; then exit 1; fi
+echo 'PASS: 32 transport and network option combinations, reset and active guard'
