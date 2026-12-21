@@ -849,6 +849,7 @@ class StudioActivity : ComponentActivity() {
             ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
                 ask(getString(R.string.setup_confirm)) { beginSetup() }
             }
+            LanBypassCard()
             DnsProviderCard()
             DnsPolicyCard()
             Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
@@ -950,6 +951,45 @@ class StudioActivity : ComponentActivity() {
                     it.matches(Regex("http://127\\.0\\.0\\.1:8787/#[0-9a-f]{64}"))
                 }?.takeIf { r.ok }
                 if (privateWebUrl == null) dialog = getString(R.string.web_unavailable)
+            }
+        }
+    }
+
+    @Composable
+    private fun LanBypassCard() {
+        var mode by remember { mutableStateOf("") }
+        val tool = "sh /data/adb/alsayed-proxy/tool.sh"
+        LaunchedEffect(installed, setupRunning, busy) {
+            if (setupRunning || !installed) mode = ""
+            if (installed && !setupRunning && !busy && mode.isEmpty()) {
+                core.execute("$tool lan-read") { reply ->
+                    mode = if (reply.ok) reply.output.lines().singleOrNull {
+                        it == "LAN=on" || it == "LAN=off"
+                    }?.substringAfter('=') ?: "unknown" else "unknown"
+                }
+            }
+        }
+        val supported = mode == "on" || mode == "off"
+        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.lan_title), Modifier.weight(1f), color = White,
+                        fontWeight = FontWeight.Bold)
+                    Switch(checked = mode == "on", enabled = supported && !connected && !busy,
+                        onCheckedChange = { checked ->
+                            val next = if (checked) "on" else "off"
+                            busy = true
+                            core.execute("$tool lan-save $next") { reply ->
+                                busy = false
+                                if (reply.ok) mode = next else dialog = getString(R.string.lan_failed)
+                            }
+                        })
+                }
+                Text(stringResource(when {
+                    !installed || mode == "unknown" -> R.string.lan_update
+                    connected -> R.string.lan_connected
+                    else -> R.string.lan_hint
+                }), color = Secondary, fontSize = 13.sp)
             }
         }
     }

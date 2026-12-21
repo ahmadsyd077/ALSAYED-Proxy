@@ -171,4 +171,9 @@
     <string name="ar_badge">نظام</string>
     <string name="ar_bypass_hint">تتجاوز التطبيقات المحددة فقط البروكسي.</string>
     <string name="ar_proxy_hint">تمر التطبيقات المحددة فقط عبر البروكسي.</string>
+    <string name="lan_title">تجاوز الشبكة المحلية</string>
+    <string name="lan_update">ثبّت المحرك أو حدّثه لتفعيل تجاوز الشبكة المحلية.</string>
+    <string name="lan_hint">اتصل مباشرة بأجهزة IPv4 على شبكة Wi-Fi أو إيثرنت موثوقة. أعد الاتصال بعد تغيير الشبكة.</string>
+    <string name="lan_connected">افصل الاتصال لتعديل هذا الخيار. أعد الاتصال بعد تغيير الشبكة.</string>
+    <string name="lan_failed">تعذّر حفظ إعداد الشبكة المحلية. افصل الاتصال وتحقّق من الروت.</string>
 </resources>

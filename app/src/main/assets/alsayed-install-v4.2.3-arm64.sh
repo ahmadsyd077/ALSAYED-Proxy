@@ -824,11 +824,66 @@ hotspot_save(){
  printf '%s\n' "$hm" > "$BASE/hotspot-mode.new" && mv -f "$BASE/hotspot-mode.new" "$BASE/hotspot-mode"
 }
 
+lan_read(){
+ LAN_MODE=off
+ if [ -f "$BASE/lan-bypass" ]; then LAN_MODE=$(cat "$BASE/lan-bypass") || return 1; fi
+ case "$LAN_MODE" in on|off) return 0;; *) return 1;; esac
+}
+lan_save(){
+ case "$1" in on|off) ;; *) return 1;; esac
+ [ ! -e "$BASE/active" ] && [ ! -e "$BASE/transition" ] || return 1
+ printf '%s\n' "$1" > "$BASE/lan-bypass.tmp" && mv "$BASE/lan-bypass.tmp" "$BASE/lan-bypass"
+}
+lan_load(){
+ LAN_ROUTES=
+ lan_read || return 1
+ [ "$LAN_MODE" = on ] || return 0
+ # Snapshot only connected private subnets. Never exempt whole address classes.
+ lan_raw=$(ip -4 route show table all 2>/dev/null) || return 1
+ LAN_ROUTES=$(printf '%s\n' "$lan_raw" | awk '
+ function address(x,a, i) {
+  if(split(x,a,"[.]")!=4) return -1
+  for(i=1;i<=4;i++) if(a[i]!~/^[0-9]+$/ || a[i]+0>255) return -1
+  return ((a[1]*256+a[2])*256+a[3])*256+a[4]
+ }
+ {
+  dev=src=scope=origin=""; gateway=0
+  for(i=2;i<=NF;i++){
+   if($i=="dev")dev=$(i+1)
+   if($i=="src")src=$(i+1)
+   if($i=="scope")scope=$(i+1)
+   if($i=="proto")origin=$(i+1)
+   if($i=="via")gateway=1
+  }
+  if(gateway || scope!="link" || origin!="kernel" || dev!~/^(wlan|eth)[0-9]+$/) next
+  if(split($1,c,"/")!=2 || c[2]!~/^[0-9]+$/ || c[2]+0>32) next
+  net=address(c[1],a); localip=address(src,b)
+  if(net<0 || localip<0) next
+  minprefix=(a[1]==10 ? 8 : a[1]==172 && a[2]>=16 && a[2]<=31 ? 12 : a[1]==192 && a[2]==168 ? 16 : 33)
+  if(c[2]+0<minprefix) next
+  size=2^(32-c[2])
+  if(net%size!=0 || localip<net || localip>=net+size) next
+  row=dev " " src " " $1
+  if(!seen[row]++) print row
+ }') || return 1
+}
+lan_rules(){
+ [ -n "$LAN_ROUTES" ] || return 0
+ while read -r lan_dev lan_src lan_net; do
+  for lan_proto in tcp udp; do
+   iptables -t "$1" -A "$2" -o "$lan_dev" -s "$lan_src" -d "$lan_net" \
+    -p "$lan_proto" -m multiport ! --dports 53,853 -j RETURN || return 1
+  done
+ done <<LAN_END
+$LAN_ROUTES
+LAN_END
+}
 guard_start(){
  iptables -N "$GUARD" &&
  iptables -A "$GUARD" -m owner --uid-owner 0 -j RETURN &&
  iptables -A "$GUARD" -o lo -j RETURN &&
  hotspot_exceptions filter "$GUARD" &&
+ lan_rules filter "$GUARD" &&
  iptables -t mangle -I POSTROUTING 1 -m mark --mark "$MARK/$MARK" ! -o lo -j DROP &&
  policy_rules iptables filter "$GUARD" &&
  iptables -A "$(policy_target "$GUARD")" -m mark --mark "$MARK/$MARK" -j RETURN &&
@@ -966,6 +1021,7 @@ start(){
 
  policy_load || { err "App policy resolution failed"; return 1; }
  hotspot_load || return 1
+ lan_load || return 1
  touch "$BASE/active" || return 1
 
  trap 'echo Interrupted; use explicit stop to restore connectivity; exit 1' INT TERM HUP
@@ -1020,6 +1076,7 @@ start(){
  iptables -t mangle -A "$OUT" -d 255.255.255.255/32 -j RETURN
 
  hotspot_exceptions mangle "$OUT"
+ lan_rules mangle "$OUT" || exit 1
  policy_rules iptables mangle "$OUT"
  for proto in tcp udp; do
  iptables -t mangle -A "$(policy_target "$OUT")" -p "$proto" -j MARK --set-xmark "$MARK/$MARK"
@@ -1222,6 +1279,8 @@ case "${1:-menu}" in
  test-profile) TEST_ONLY=1 change;;
  dns-save) dns_save "$2";;
  dns-read) dns_provider && echo "DNS_PROVIDER=$provider";;
+ lan-read) lan_read && echo "LAN=$LAN_MODE";;
+ lan-save) lan_save "$2";;
  dns-policy-read)
   echo DNS_POLICY
   if [ -f "$BASE/dns-policy" ]; then cat "$BASE/dns-policy"; else echo '1|0'; fi

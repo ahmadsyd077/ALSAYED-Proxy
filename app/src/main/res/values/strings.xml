@@ -171,4 +171,9 @@
     <string name="ar_badge">System</string>
     <string name="ar_bypass_hint">Only selected apps bypass the proxy.</string>
     <string name="ar_proxy_hint">Only selected apps use the proxy.</string>
+    <string name="lan_title">Bypass LAN</string>
+    <string name="lan_update">Install or update the core to use LAN bypass.</string>
+    <string name="lan_hint">Reach local IPv4 devices directly on trusted Wi-Fi or Ethernet. Reconnect after switching networks.</string>
+    <string name="lan_connected">Disconnect to change this setting. Reconnect after changing networks.</string>
+    <string name="lan_failed">Could not save LAN settings. Disconnect and check root.</string>
 </resources>
