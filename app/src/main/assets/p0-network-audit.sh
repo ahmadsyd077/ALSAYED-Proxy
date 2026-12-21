@@ -55,9 +55,25 @@ flag root_excluded_from_capture iptables -t mangle -C ASPT_OUT -m owner --uid-ow
 flag hotspot_guard_v4 iptables -t filter -C FORWARD -j ASPT_HOT_FWD
 flag hotspot_guard_v6 ip6tables -t filter -C FORWARD -j ASPT_HOT_FWD
 flag transition_guard iptables -t filter -C OUTPUT -j ASPT_SW_OUTPUT
+routing_values(){
+ case "$1" in ''|0*|*[!0-9]*) return 1;; esac
+ [ "$1" -ge 1024 ] && [ "$1" -le 65535 ] && [ "$1" != 8787 ] || return 1
+ case "$2" in [1-9][0-9][0-9][0-9]) ;; *) return 1;; esac
+ case "$3" in 0x01000000|0x02000000|0x04000000|0x08000000|0x10000000|0x20000000|0x40000000) ;; *) return 1;; esac
+ PORT=$1; TABLE=$2; MARK=$3
+}
+routing_load(){
+ routing_values 1536 2024 0x01000000
+ if [ -f "$1/routing-options" ]; then
+  read -r rp rt rm_bits extra < "$1/routing-options" || return 1
+  [ -z "$extra" ] && routing_values "$rp" "$rt" "$rm_bits" || return 1
+ fi
+}
+routing_load "$B" || exit 1
+mark_hex=$(printf '%x' "$MARK")
 rules=$(ip -4 rule show 2>/dev/null)
-field policy_rule_count "$(count "$rules" '^2024:.*fwmark 0x0?1000000/0x0?1000000.*lookup 2024')"
-routes=$(ip -4 route show table 2024 2>/dev/null)
+field policy_rule_count "$(count "$rules" "^$TABLE:.*fwmark 0x0*$mark_hex/0x0*$mark_hex.*lookup $TABLE([[:space:]]|$)")"
+routes=$(ip -4 route show table "$TABLE" 2>/dev/null)
 field local_route_count "$(count "$routes" '^local (default|0[.]0[.]0[.]0/0).*dev lo')"
 for family in 4 6; do
  if defaults=$(ip "-$family" route show table all 2>/dev/null); then

@@ -314,9 +314,64 @@ OUT=ASPT_OUT
 IN=ASPT_IN
 V6=ASPT_V6
 GUARD=ASPT_KILL
-TABLE=2024
-MARK=0x01000000
-PORT=1536
+routing_values(){
+ case "$1" in ''|0*|*[!0-9]*) return 1;; esac
+ [ "$1" -ge 1024 ] && [ "$1" -le 65535 ] && [ "$1" != 8787 ] || return 1
+ case "$2" in [1-9][0-9][0-9][0-9]) ;; *) return 1;; esac
+ case "$3" in 0x01000000|0x02000000|0x04000000|0x08000000|0x10000000|0x20000000|0x40000000) ;; *) return 1;; esac
+ PORT=$1; TABLE=$2; MARK=$3
+}
+routing_load(){
+ routing_values 1536 2024 0x01000000
+ if [ -f "$1/routing-options" ]; then
+  read -r rp rt rm_bits extra < "$1/routing-options" || return 1
+  [ -z "$extra" ] && routing_values "$rp" "$rt" "$rm_bits" || return 1
+ fi
+}
+routing_conflicts(){
+ hex_port=$(printf '%04X' "$PORT") || return 1
+ set -- /proc/net/tcp /proc/net/udp
+ for sock in /proc/net/tcp6 /proc/net/udp6; do
+  if [ -f "$sock" ]; then set -- "$@" "$sock"; fi
+ done
+ awk -v suffix=":$hex_port" '$2 ~ (suffix "$") && ($4=="0A" || $4=="07"){exit 1}' "$@" ||
+  { echo PORT_BUSY; return 1; }
+ existing=$(ip -4 route show table all) || return 1
+ if [ -n "$(ip -4 route show table "$TABLE" 2>/dev/null)" ] ||
+    printf '%s\n' "$existing" | grep -Eq " table $TABLE( |$)"; then echo TABLE_BUSY; return 1; fi
+ rules=$(ip -4 rule show) || return 1
+ if printf '%s\n' "$rules" | grep -Eq "^$TABLE:|(lookup|table) $TABLE( |$)"; then echo TABLE_BUSY; return 1; fi
+ firewall=$(iptables -t mangle -S) || return 1
+ marks=$(printf '%s\n%s\n' "$rules" "$firewall" | awk '{
+  for(i=1;i<NF;i++) if($i=="fwmark" || $i=="--mark" || $i=="--set-mark" || $i=="--set-xmark" || $i=="--or-mark" || $i=="--tproxy-mark") print $(i+1)
+ }') || return 1
+ for pair in $marks; do
+  value=${pair%%/*}
+  case "$value" in 0x*) digits=${value#0x};; *) continue;; esac
+  case "$digits" in ''|*[!0-9a-fA-F]*) continue;; esac
+  if [ "$((value & MARK))" -ne 0 ]; then echo MARK_BUSY; return 1; fi
+ done
+}
+routing_save(){
+ [ ! -e "$BASE/active" ] && [ ! -e "$BASE/transition" ] || return 1
+ read -r rp rt rm_bits extra || return 1
+ [ -z "$extra" ] && routing_values "$rp" "$rt" "$rm_bits" || return 1
+ routing_conflicts || return 1
+ printf '%s %s %s\n' "$PORT" "$TABLE" "$MARK" > "$BASE/routing-options.tmp" &&
+  mv "$BASE/routing-options.tmp" "$BASE/routing-options"
+}
+apply_port(){
+ grep -q "^  \"listen_port\":$PORT$" "$1" && return 0
+ awk -v port="$PORT" '
+ /^  "type":"tproxy",$/ {seen++}
+ /^  "listen_port":[0-9]+$/ && seen==1 {n++; $0="  \"listen_port\":" port}
+ {print}
+ END{if(n!=1 || seen!=1) exit 1}
+ ' "$1" > "$1.port" && "$BIN" check -c "$1.port" && mv "$1.port" "$1" || {
+  rm -f "$1.port"; return 1
+ }
+}
+
 umask 077
 
 err(){ echo "ERROR: $*" >&2; return 1; }
@@ -723,7 +778,7 @@ change(){
   "type":"tproxy",
   "tag":"tproxy-in",
   "listen":"127.0.0.1",
-  "listen_port":1536
+  "listen_port":$PORT
  }],
  "outbounds":[{
   "type":"socks",
@@ -1018,20 +1073,12 @@ start(){
  }
 
  [ -f "$CFG" ] || change || return 1
- apply_dns "$CFG" && apply_options "$CFG" || return 1
+ apply_dns "$CFG" && apply_options "$CFG" && apply_port "$CFG" || return 1
 
  "$BIN" check -c "$CFG" || return 1
  [ "${PRECHECKED:-0}" = 1 ] || timeout 30 "$BIN" -c "$CFG" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace || return 1
 
- [ -z "$(ip -4 route show table "$TABLE" 2>/dev/null)" ] || {
- err 'Routing table occupied'
- return 1
- }
-
- if ip -4 rule show | grep -Eq "^$TABLE:|lookup $TABLE( |$)|0x1000000|0x01000000"; then
- err 'Routing conflict'
- return 1
- fi
+ routing_conflicts || return 1
 
  for c in "$OUT" "$IN"; do
  if iptables -t mangle -S "$c" >/dev/null 2>&1; then
@@ -1308,6 +1355,7 @@ apply_policy(){
 }
 
 lock "$@" || exit 1
+routing_load "$BASE" || exit 1
 
 case "${1:-menu}" in
  hotspot-save) apply_policy hotspot_save;;
@@ -1319,6 +1367,8 @@ case "${1:-menu}" in
  test-profile) TEST_ONLY=1 change;;
  dns-save) dns_save "$2";;
  dns-read) dns_provider && echo "DNS_PROVIDER=$provider";;
+ routing-read) echo "ROUTING=$PORT $TABLE $MARK";;
+ routing-save) routing_save;;
  options-read) options_read && echo "OPTIONS=$options";;
  options-save) options_save "$2";;
  lan-read) lan_read && echo "LAN=$LAN_MODE";;
@@ -1364,6 +1414,10 @@ cat > "$B/web/cgi-bin/control" <<'ASPT_PAYLOAD_1'
 
 B=/data/adb/alsayed-proxy
 M=0x01000000/0x01000000
+if [ -f "$B/routing-options" ]; then
+ read -r rp rt bits < "$B/routing-options" || exit 1
+ M="$bits/$bits"
+fi
 
 export PATH="$B/bin:/data/adb/ksu/bin:/system/bin:/system/xbin"
 umask 077

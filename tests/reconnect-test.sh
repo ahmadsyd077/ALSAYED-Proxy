@@ -69,6 +69,12 @@ expect() {
  [ "$actual" = "RECOVERY=$2" ] || { echo "$1: $actual, wanted $2"; exit 1; }
 }
 expect offline WAIT
+echo "1666 2050 0x02000000" > "$T/routing-options"
+expect check UNSAFE
+sed -i 's/2024/2050/g;s/0x1000000/0x2000000/g;s/0600/0682/g' "$T/bin/mock"
+expect check DEAD
+sed -i 's/2050/2024/g;s/0x2000000/0x1000000/g;s/0682/0600/g' "$T/bin/mock"
+rm "$T/routing-options"
 expect check DEAD
 expect observe DEAD
 [ ! -e "$T/probes" ]
@@ -94,6 +100,14 @@ expect recover CANCELLED
 [ ! -f "$T/spawns" ]
 echo fixture-token > "$T/permit"
 expect recover OK
+p=$(cat "$T/pid")
+echo "1666 2050 0x02000000" > "$T/routing-options"
+sed -i 's/2024/2050/g;s/0x1000000/0x2000000/g' "$T/bin/mock"
+sed -i 's/0600/0682/g' "$T/proc/$p/net/tcp" "$T/proc/$p/net/udp"
+expect check OK
+sed -i 's/2050/2024/g;s/0x2000000/0x1000000/g' "$T/bin/mock"
+sed -i 's/0682/0600/g' "$T/proc/$p/net/tcp" "$T/proc/$p/net/udp"
+rm "$T/routing-options"
 expect recover OK
 touch "$T/no-trace"
 expect check OK

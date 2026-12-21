@@ -28,7 +28,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - name: Verify bundled core installer
         run: |
-          echo "7e299b1f37ad1a83b9daacec0c74ec5f931c652dfc561c5af813d204cf41af75  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
+          echo "0dc341b54561905c42c0ba57a3a90478099da278689ba4cb013bc117aa838179  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
       - name: Validate core installer shell
         run: sh -n app/src/main/assets/alsayed-install-v4.2.3-arm64.sh
       - name: Validate profile bridge shell
@@ -45,6 +45,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rc-test"
           javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/ReconnectPolicy.java tests/ReconnectPolicyTest.java
           java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.ReconnectPolicyTest
+      - name: Routing conflict tests
+        run: sh tests/routing-options-test.sh
       - name: Local network bypass tests
         run: sh tests/lan-test.sh
       - name: Profile transport tests

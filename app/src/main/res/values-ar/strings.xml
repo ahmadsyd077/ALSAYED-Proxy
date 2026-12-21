@@ -186,4 +186,14 @@
     <string name="net_fast_hint">يتطلب دعمًا متوافقًا. عطّله إذا فشل الاتصال.</string>
     <string name="net_failed">تعذّر الحفظ. افصل الاتصال وتحقق من الروت.</string>
     <string name="net_update">ثبّت المحرك أو حدّثه لاستخدام هذه الإعدادات.</string>
+    <string name="ro_title">التوجيه المتقدم · TPROXY</string>
+    <string name="ro_help">افصل الاتصال قبل التعديل. يحدد رقم الجدول أولوية القاعدة أيضًا. تسري القيم عند الاتصال التالي.</string>
+    <string name="ro_table">جدول التوجيه · 1000–9999</string>
+    <string name="ro_reset">استعادة القيم الافتراضية</string>
+    <string name="ro_save">فحص وحفظ</string>
+    <string name="ro_invalid">تحقق من مجال القيم. المنفذ 8787 محجوز للوحة الويب.</string>
+    <string name="ro_done">حُفظت الإعدادات للاتصال التالي.</string>
+    <string name="ro_port_busy">المنفذ مشغول أو تعذّر التحقق من توفره.</string>
+    <string name="ro_table_busy">جدول التوجيه أو أولوية القاعدة مستخدمة.</string>
+    <string name="ro_mark_busy">علامة الجدار الناري تتداخل مع قاعدة موجودة.</string>
 </resources>

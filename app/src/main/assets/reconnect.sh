@@ -60,14 +60,31 @@ if [ "$mode" = disconnect ]; then
 fi
 bridge=${4:-}
 preferred=${5:-}
+routing_values(){
+ case "$1" in ''|0*|*[!0-9]*) return 1;; esac
+ [ "$1" -ge 1024 ] && [ "$1" -le 65535 ] && [ "$1" != 8787 ] || return 1
+ case "$2" in [1-9][0-9][0-9][0-9]) ;; *) return 1;; esac
+ case "$3" in 0x01000000|0x02000000|0x04000000|0x08000000|0x10000000|0x20000000|0x40000000) ;; *) return 1;; esac
+ PORT=$1; TABLE=$2; MARK=$3
+}
+routing_load(){
+ routing_values 1536 2024 0x01000000
+ if [ -f "$1/routing-options" ]; then
+  read -r rp rt rm_bits extra < "$1/routing-options" || return 1
+  [ -z "$extra" ] && routing_values "$rp" "$rt" "$rm_bits" || return 1
+ fi
+}
+routing_load "$B" || result UNSAFE
+hex_port=$(printf '%04X' "$PORT")
+mark_hex=$(printf '%x' "$MARK")
 routing_ok() {
  iptables -t mangle -C OUTPUT -j ASPT_OUT &&
  iptables -t mangle -C PREROUTING -j ASPT_IN &&
  iptables -t filter -C OUTPUT -j ASPT_KILL &&
  ip6tables -t filter -C OUTPUT -j ASPT_V6 &&
- iptables -t mangle -C POSTROUTING -m mark --mark 0x01000000/0x01000000 ! -o lo -j DROP &&
- ip -4 rule show | grep -Eq '^2024:.*fwmark 0x0*1000000/0x0*1000000 .*lookup 2024([[:space:]]|$)' &&
- ip -4 route show table 2024 | grep -Eq '^local (default|0\.0\.0\.0/0) dev lo([[:space:]]|$)' || return 1
+ iptables -t mangle -C POSTROUTING -m mark --mark "$MARK/$MARK" ! -o lo -j DROP &&
+ ip -4 rule show | grep -Eq "^$TABLE:.*fwmark 0x0*$mark_hex/0x0*$mark_hex .*lookup $TABLE([[:space:]]|$)" &&
+ ip -4 route show table "$TABLE" | grep -Eq '^local (default|0\.0\.0\.0/0) dev lo([[:space:]]|$)' || return 1
  case "$(cat "$B/hotspot-mode" 2>/dev/null || echo direct)" in
   direct) return 0;;
   proxy) iptables -C FORWARD -j ASPT_HOT_FWD && ip6tables -C FORWARD -j ASPT_HOT_FWD;;
@@ -77,8 +94,8 @@ routing_ok() {
 # Require the engine itself to own the TCP and UDP listeners, not just any PID.
 listening() {
  [ "$(readlink "/proc/$p/exe")" = "$BIN" ] || return 1
- inodes=$(awk '$2=="0100007F:0600" && $4=="0A" {t=$10}
-               $2=="0100007F:0600" && $4=="07" {u=$10}
+ inodes=$(awk -v addr="0100007F:$hex_port" '$2==addr && $4=="0A" {t=$10}
+               $2==addr && $4=="07" {u=$10}
                END{if(!t||!u)exit 1;print t,u}' "/proc/$p/net/tcp" "/proc/$p/net/udp") || return 1
  set -- $inodes
  sockets=$("$BB" ls -l "/proc/$p/fd/") || return 1
@@ -98,7 +115,7 @@ recover_dead() {
  for other in $(pidof sing-box 2>/dev/null); do
   [ "$(readlink "/proc/$other/exe")" != "$BIN" ] || result UNSAFE
  done
- awk '$2 ~ /:0600$/ && ($4=="0A" || $4=="07"){exit 1}' /proc/net/tcp /proc/net/udp || result UNSAFE
+ awk -v suffix=":$hex_port" '$2 ~ (suffix "$") && ($4=="0A" || $4=="07"){exit 1}' /proc/net/tcp /proc/net/udp || result UNSAFE
  session
  "$BB" nohup "$BIN" run -c "$CFG" 9>&- </dev/null >>"$B/log" 2>&1 &
  child=$!

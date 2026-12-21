@@ -186,4 +186,14 @@
     <string name="net_fast_hint">Requires compatible TCP support. Turn off if connections fail.</string>
     <string name="net_failed">Unable to save. Check root and disconnect first.</string>
     <string name="net_update">Install or update the core to use these settings.</string>
+    <string name="ro_title">Advanced routing · TPROXY</string>
+    <string name="ro_help">Disconnect before editing. The table number also sets rule priority. Changes apply on next connection.</string>
+    <string name="ro_table">Routing table · 1000–9999</string>
+    <string name="ro_reset">Restore defaults</string>
+    <string name="ro_save">Check and save</string>
+    <string name="ro_invalid">Check the ranges. Port 8787 is reserved.</string>
+    <string name="ro_done">Settings saved for next connection.</string>
+    <string name="ro_port_busy">Port unavailable or socket check failed.</string>
+    <string name="ro_table_busy">Routing table or rule priority in use.</string>
+    <string name="ro_mark_busy">Mark overlaps an existing rule.</string>
 </resources>

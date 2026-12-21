@@ -24,6 +24,7 @@ sed -n '/^dns_provider(){/,/^policy_load(){/p' "$A"/alsayed-install-*.sh | sed '
 requirements(){ :; }
 install_engine(){ :; }
 BASE="$T"
+PORT=1536
 CFG="$T/config"
 BIN=true
 timeout(){ case "$*" in *stun*) [ "$stun" = ok ];; *) return 0;; esac; }
