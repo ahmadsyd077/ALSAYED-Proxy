@@ -22,6 +22,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -29,16 +30,12 @@ import androidx.compose.ui.window.DialogProperties
 
 @Composable
 internal fun TermsWelcome(onAccept: (Boolean, Boolean) -> Unit, onExit: () -> Unit) {
-    var accepted by rememberSaveable { mutableStateOf(false) }
-    var share by rememberSaveable { mutableStateOf(false) }
+    var includeMetadata by rememberSaveable(ConsentState.VERSION) { mutableStateOf(false) }
     var reading by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().background(colors.background))
     if (reading) {
-        TermsDocument(share, close = { reading = false }) {
-            share = it
-            reading = false
-        }
+        TermsDocument(close = { reading = false })
         return
     }
     AlertDialog(
@@ -47,28 +44,35 @@ internal fun TermsWelcome(onAccept: (Boolean, Boolean) -> Unit, onExit: () -> Un
         icon = { Icon(Icons.Rounded.Security, null, tint = colors.primary) },
         title = { Text(stringResource(R.string.dashboard_title)) },
         text = {
-            val prefix = stringResource(R.string.terms_accept)
-            val title = stringResource(R.string.terms_title)
+            val label = stringResource(R.string.terms_accept)
             val styles = TextLinkStyles(SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline))
             Row(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = accepted, onCheckedChange = { accepted = it },
-                    modifier = Modifier.semantics { contentDescription = "$prefix $title" })
+                Checkbox(checked = includeMetadata, onCheckedChange = { includeMetadata = it },
+                    modifier = Modifier.semantics { contentDescription = label })
                 Text(buildAnnotatedString {
-                    append("$prefix ")
-                    withLink(LinkAnnotation.Clickable("terms", styles) { reading = true }) { append(title) }
-                }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    val begin = label.indexOf('"')
+                    val end = label.lastIndexOf('"')
+                    val link = LinkAnnotation.Clickable("terms", styles) { reading = true }
+                    if (begin >= 0 && end > begin) {
+                        append(label.substring(0, begin))
+                        withLink(link) { append(label.substring(begin, end + 1)) }
+                        append(label.substring(end + 1))
+                    } else withLink(link) { append(label) }
+                }, modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr))
             }
         },
         confirmButton = {
-            Button(enabled = accepted, onClick = { onAccept(accepted, share) },
-                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.continue_action)) }
+            Button(onClick = { onAccept(true, includeMetadata) }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(if (includeMetadata) R.string.continue_action else R.string.terms_without_sharing))
+            }
         }
     )
 }
 
 @Composable
-internal fun TermsDocument(initialSharing: Boolean, close: () -> Unit, done: (Boolean) -> Unit) {
+internal fun TermsDocument(initialSharing: Boolean = false, close: () -> Unit, done: ((Boolean) -> Unit)? = null) {
     var sharing by rememberSaveable(initialSharing) { mutableStateOf(initialSharing) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val colors = MaterialTheme.colorScheme
@@ -89,18 +93,20 @@ internal fun TermsDocument(initialSharing: Boolean, close: () -> Unit, done: (Bo
                     TermsSection(R.string.terms_storage, R.string.terms_storage_body)
                     Column {
                         TermsSection(R.string.terms_admin, R.string.terms_admin_body)
-                        Row(Modifier.fillMaxWidth().toggleable(value = sharing, role = Role.Checkbox,
-                            onValueChange = { sharing = it }).heightIn(min = 52.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = sharing, onCheckedChange = null)
-                            Spacer(Modifier.width(12.dp))
-                            Text(stringResource(R.string.terms_share))
+                        if (done != null) {
+                            Row(Modifier.fillMaxWidth().toggleable(value = sharing, role = Role.Switch,
+                                onValueChange = { sharing = it }).heightIn(min = 52.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.terms_share), Modifier.weight(1f))
+                                Spacer(Modifier.width(12.dp))
+                                Switch(checked = sharing, onCheckedChange = null)
+                            }
                         }
                     }
                     TermsSection(R.string.terms_choices, R.string.terms_choices_body)
                 }
                 HorizontalDivider()
-                Button(onClick = { done(sharing) },
+                Button(onClick = { if (done == null) close() else done(sharing) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                     Text(stringResource(R.string.done))
                 }

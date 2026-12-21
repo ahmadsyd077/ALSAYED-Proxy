@@ -24,15 +24,21 @@ jobs:
           def labels(locale):
               return {s.get("name"): s.text for s in ET.parse("app/src/main/res/values"+locale+"/strings.xml").findall("string") if s.get("name").startswith("terms_")}
           en,ar=labels(""),labels("-ar")
-          assert en.keys()==ar.keys() and len(ar)==14
-          assert ar["terms_accept"]+" "+ar["terms_title"]=="أوافق على شروط الاستخدام وسياسة الخصوصية"
-          assert ar["terms_share"]=="أوافق على مشاركة البروفايلات"
-          ui=Path("app/src/main/java/com/alsayed/proxy/TermsScreen.kt").read_text()
+          assert set(en)-{'terms_accept'}==set(ar)
+          label=en['terms_accept'].replace(chr(92)+chr(34),chr(34))
+          assert label=='I agree to the "Terms of Use and Participation" and to share profile information with the admin.'
+          root=Path("app/src/main/java/com/alsayed/proxy")
+          ui=(root/"TermsScreen.kt").read_text()
           welcome,document=ui.split("internal fun TermsDocument(")
-          assert welcome.count("Checkbox(")==1 and "R.string.terms_share" not in welcome
-          assert "enabled = accepted" in welcome and "LinkAnnotation.Clickable" in welcome
-          assert document.count("Checkbox(")==1 and "R.string.terms_share" in document
-          print("PASS: one welcome checkbox, separate in-document choice, both languages")
+          assert welcome.count("Checkbox(")==1 and "R.string.terms_accept" in welcome
+          assert "onAccept(true, includeMetadata)" in welcome and "LinkAnnotation.Clickable" in welcome
+          assert "terms_without_sharing" in welcome and "TermsDocument(close =" in welcome
+          assert "Checkbox(" not in document and "if (done != null)" in document
+          assert "R.string.terms_accept" not in document
+          assert all("R.string.terms_accept" not in f.read_text() for f in root.glob("*.kt") if f.name!="TermsScreen.kt")
+          main=(root/"StudioActivity.kt").read_text()
+          assert main.count("TermsWelcome(")==1 and 'getBoolean("share-selected"' not in main
+          print("PASS: exact welcome-only text, link, optional metadata and settings switch")
           PY
       - uses: gradle/actions/setup-gradle@v4
         with:
