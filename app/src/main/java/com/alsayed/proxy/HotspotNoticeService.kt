@@ -51,7 +51,7 @@ class HotspotNoticeService : Service() {
                 lines.any { it.startsWith("DOWN ") } -> R.string.dashboard_status_warn
                 else -> R.string.dashboard_status_on
             }
-            val count = if ("HS_ON" !in lines) -1 else lines.asSequence()
+            val count = if ("HS_END" !in lines || "HS_V1" !in lines) -1 else lines.asSequence()
                 .filter { it.startsWith("CLIENT ") }.map { it.substringAfter(' ').substringBefore(' ') }
                 .distinct().count()
             return state to count
@@ -120,7 +120,7 @@ class HotspotNoticeService : Service() {
         val ticket = ++revision
         core.tether("read") { result ->
             if (instance !== this || ticket != revision) return@tether
-            val lines = if (result.ok) result.output.lines() else emptyList()
+            val lines = result.output.lines().takeIf { result.ok && "HS_END" in it } ?: emptyList()
             if ("HS_OFF" in lines) stopSelf() else update(summary(lines))
         }
     }

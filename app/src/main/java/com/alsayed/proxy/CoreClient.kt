@@ -89,10 +89,10 @@ class CoreClient(private val context: Context) {
     }
 
     fun tether(verb: String, payload: String? = null, done: (CoreReply) -> Unit) {
-        require(verb in listOf("read", "start", "save", "stop"))
-        if (verb == "read") {
+        require(verb in listOf("read", "inspect", "start", "save", "stop"))
+        if (verb == "read" || verb == "inspect") {
             // Use the same live snapshot for the dashboard and its notification.
-            execute("sh -s", stdin = hotspotReader, seconds = 30, maxOutput = 64000, callback = done)
+            execute(if (verb == "inspect") "HS_COMPARE=1 sh -s" else "sh -s", stdin = hotspotReader, seconds = 30, maxOutput = 64000, callback = done)
             return
         }
         val vpn = if (verb == "start" && payload?.lineSequence()?.any { it.endsWith(" vpn") } == true)

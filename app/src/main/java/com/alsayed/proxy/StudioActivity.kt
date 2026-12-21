@@ -279,7 +279,9 @@ class StudioActivity : ComponentActivity() {
     private var resumed by mutableStateOf(false)
     private var hsBytes = emptyMap<String, Pair<Long, Long>>()
     private var hsTime = 0L
-    private var hsLoading = false
+    private var hsLoading by mutableStateOf(false)
+    private var hsCheck by mutableStateOf("")
+    private var hsComparison by mutableStateOf("")
     private var hsRevision = 0
     private var entries by mutableStateOf<List<ProxyEntry>>(emptyList())
     private var form by mutableStateOf(false)
@@ -588,27 +590,39 @@ class StudioActivity : ComponentActivity() {
         }
     }
 
-    private fun readHotspot() {
+    private fun readHotspot(compare: Boolean = false) {
         if (hsLoading || isDestroyed || (vpnMode && (!hotspotAccess || tab != 1))) return
         hsLoading = true
         val revision = hsRevision
-        core.tether("read") { result ->
+        if (compare) {
+            hsCheck = ""
+            hsComparison = getString(R.string.hs_loading)
+        }
+        core.tether(if (compare) "inspect" else "read") { result ->
             hsLoading = false
             if (isDestroyed) return@tether
             if (revision != hsRevision) {
+                if (compare) hsComparison = getString(R.string.dashboard_unreadable)
                 if (!busy) readHotspot()
                 return@tether
             }
             val lines = result.output.lines()
-            if (!result.ok || "HS_V1" !in lines) {
-                hsClients = emptyMap()
+            if (!result.ok || "HS_V1" !in lines || "HS_END" !in lines) {
+                // Failed inventory is not a disconnect. Keep the last snapshot
+                // read-only, and never show its rates as live measurements.
                 hsBytes = emptyMap()
-                if (vpnMode && "HS_V1" !in lines && hotspotState in listOf("loading", "legacy")) {
-                    hotspotAccess = false
-                    hotspotDenied = true
-                    uiPrefs.edit().putBoolean("hotspot_authorized", false).apply()
-                } else if ("HS_V1" !in lines && hotspotState in listOf("loading", "legacy")) hotspotState = "legacy"
-                else hsStale = true
+                if (compare) {
+                    hsComparison = getString(R.string.dashboard_unreadable)
+                    hsCheck = "Hotspot ${BuildConfig.VERSION_NAME}\nstatus=incomplete\ncore=${"HS_V1" in lines}"
+                }
+                if ("HS_V1" !in lines && hotspotState in listOf("loading", "legacy")) {
+                    if (vpnMode && !uiPrefs.getBoolean("hotspot_authorized", false)) {
+                        hotspotAccess = false
+                        hotspotDenied = true
+                    } else if (!vpnMode && !uiPrefs.getBoolean("hotspot_authorized", false)) {
+                        hotspotState = "legacy"
+                    } else hsStale = true
+                } else hsStale = true
                 return@tether
             }
             if (vpnMode && hotspotState == "loading" && !uiPrefs.getBoolean("hotspot_authorized", false)) loadProfiles()
@@ -656,6 +670,18 @@ class StudioActivity : ComponentActivity() {
             hsBytes = counts
             hsTime = now
             hsClients = clients
+            if (compare) {
+                val androidCount = lines.firstOrNull { it.startsWith("HS_ANDROID ") }
+                    ?.substringAfter(' ')?.toIntOrNull()?.takeIf { it >= 0 }
+                val source = lines.firstOrNull { it.startsWith("HS_SOURCE ") }?.substringAfter(' ')
+                    ?.takeIf { it in setOf("station", "arp", "neighbor", "disabled") } ?: "unknown"
+                hsComparison = getString(R.string.hs_compare_result, clients.size, androidCount?.toString() ?: "—")
+                // Allowlist only aggregate fields. Do not copy raw diagnostics.
+                hsCheck = listOf("Hotspot ${BuildConfig.VERSION_NAME}", "sdk=${android.os.Build.VERSION.SDK_INT}",
+                    "mode=${if (vpnMode) "vpn" else "proxy"}", "routing=$hotspotState",
+                    "source=$source", "app=${clients.size}", "android=${androidCount ?: "unknown"}",
+                    "saved=${(routes.keys - "default" - clients.keys).size}").joinToString("\n")
+            }
             hsSaved = routes
             if (!hsDirty) hsDraft = routes
             else hsDirty = hsDraft != routes || hsProtected != hsSavedProtection
@@ -881,7 +907,7 @@ class StudioActivity : ComponentActivity() {
                         Modifier.weight(1f), fontSize = if (tab == 0) 21.sp else 25.sp,
                         fontWeight = FontWeight.Bold, color = White, letterSpacing = 0.sp)
                     if (tab == 1) {
-                        IconButton(onClick = { info = true }) {
+                        IconButton(onClick = { hsCheck = ""; hsComparison = ""; info = true }) {
                             Icon(Icons.Rounded.Info, stringResource(R.string.dashboard_info), tint = Secondary)
                         }
                     }
@@ -933,7 +959,22 @@ class StudioActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { info = false },
                 icon = { Icon(Icons.Rounded.WifiTethering, null) },
                 title = { Text(stringResource(R.string.dashboard_info)) },
-                text = { Text(stringResource(R.string.hs_note)) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (hotspotAccess) {
+                            OutlinedButton(enabled = !hsLoading && !busy, onClick = { readHotspot(compare = true) },
+                                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.hs_compare)) }
+                            if (hsComparison.isNotEmpty()) {
+                                Text(hsComparison, modifier = Modifier.padding(vertical = 8.dp), fontWeight = FontWeight.Bold)
+                                if (hsCheck.isNotEmpty()) TextButton(onClick = { copySensitive(hsCheck) }) {
+                                    Text(stringResource(R.string.audit_copy))
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                        }
+                        Text(stringResource(R.string.hs_note))
+                    }
+                },
                 confirmButton = { TextButton(onClick = { info = false }) { Text(stringResource(R.string.dashboard_ok)) } })
         }
 

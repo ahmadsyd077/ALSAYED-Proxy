@@ -272,10 +272,10 @@ internal fun HotspotDashboard(
                     }
                 }
             }
-            if (ready || state == "changed") {
+            if (ready || managed) {
                 item("clients") {
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.dashboard_devices), fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                        Text(stringResource(if (stale) R.string.hs_last_seen else R.string.dashboard_devices), fontWeight = FontWeight.Bold, fontSize = 18.sp,
                             modifier = Modifier.weight(1f, fill = false))
                         Spacer(Modifier.width(9.dp))
                         Surface(shape = CircleShape, color = cs.primaryContainer) {
@@ -296,7 +296,7 @@ internal fun HotspotDashboard(
                 }
                 items(current, key = { it }) { mac ->
                     val route = draft[mac] ?: default
-                    ClientCard(mac, clients[mac], options[route] ?: missingLabel,
+                    ClientCard(mac, if (stale) null else clients[mac], options[route] ?: missingLabel,
                         route == "block", editable) { picker = mac }
                 }
                 if (saved.isNotEmpty()) item("saved") {

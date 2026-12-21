@@ -346,4 +346,7 @@
     <string name="vpn_advanced">إعدادات VPN المتقدمة</string>
     <string name="vpn_timeout">مهلة الاتصال</string>
     <string name="vpn_notice_hint">إظهار اسم البروفايل في إشعار VPN وحالة نقطة البث في إشعار منفصل. يبقى إشعار الخدمة الأساسي.</string>
+    <string name="hs_compare">فحص الأجهزة المتصلة</string>
+    <string name="hs_compare_result">آخر فحص · التطبيق %1$d  ·  أندرويد %2$s</string>
+    <string name="hs_last_seen">الأجهزة في آخر فحص ناجح</string>
 </resources>

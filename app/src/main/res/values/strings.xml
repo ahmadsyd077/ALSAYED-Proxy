@@ -346,4 +346,7 @@
     <string name="vpn_advanced">Advanced VPN settings</string>
     <string name="vpn_timeout">Connection timeout</string>
     <string name="vpn_notice_hint">Show the VPN profile name and separate hotspot status. Android keeps a basic VPN notification.</string>
+    <string name="hs_compare">Check connected devices</string>
+    <string name="hs_compare_result">Last check · App %1$d  ·  Android %2$s</string>
+    <string name="hs_last_seen">Last known devices</string>
 </resources>
