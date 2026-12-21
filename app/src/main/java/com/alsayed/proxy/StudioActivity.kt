@@ -29,8 +29,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -46,7 +44,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -94,22 +97,33 @@ private val Secondary: Color @Composable get() = MaterialTheme.colorScheme.onSur
 private val Blue: Color @Composable get() = MaterialTheme.colorScheme.primary
 private val Mint: Color @Composable get() = MaterialTheme.colorScheme.secondary
 private val Coral: Color @Composable get() = MaterialTheme.colorScheme.error
-private val Amber = Color(0xFFF59E0B)
+private val Amber: Color @Composable get() =
+    if (MaterialTheme.colorScheme.background == LightEmerald.background) Color(0xFF94500A) else Color(0xFFFBBF65)
 internal val DarkEmerald = darkColorScheme(
     primary = Color(0xFF34D399), onPrimary = Color(0xFF101319),
     secondary = Color(0xFF10B981), onSecondary = Color(0xFF101319),
     background = Color(0xFF101319), onBackground = Color(0xFFF1F5F9),
     surface = Color(0xFF1C242C), onSurface = Color(0xFFF1F5F9),
     surfaceVariant = Color(0xFF26343D), onSurfaceVariant = Color(0xFFB9C7D1),
-    error = Color(0xFFFF8B8B)
+    primaryContainer = Color(0xFF133F36), onPrimaryContainer = Color(0xFF9BF4D0),
+    secondaryContainer = Color(0xFF193D36), onSecondaryContainer = Color(0xFFACF3DC),
+    surfaceContainer = Color(0xFF1C272D), surfaceContainerHigh = Color(0xFF253239),
+    surfaceContainerHighest = Color(0xFF303E43), surfaceContainerLow = Color(0xFF182126),
+    outline = Color(0xFF849792), outlineVariant = Color(0xFF334348),
+    error = Color(0xFFFFA6A4)
 )
 internal val LightEmerald = lightColorScheme(
     primary = Color(0xFF047857), onPrimary = Color.White,
-    secondary = Color(0xFF059669), onSecondary = Color.White,
-    background = Color(0xFFF7F9FB), onBackground = Color(0xFF18262B),
+    secondary = Color(0xFF027757), onSecondary = Color.White,
+    background = Color(0xFFF1F6F5), onBackground = Color(0xFF18262B),
     surface = Color.White, onSurface = Color(0xFF18262B),
     surfaceVariant = Color(0xFFE4F0E9), onSurfaceVariant = Color(0xFF455C57),
-    error = Color(0xFFB91C1C)
+    primaryContainer = Color(0xFFCEF4E6), onPrimaryContainer = Color(0xFF00503E),
+    secondaryContainer = Color(0xFFDDF4EB), onSecondaryContainer = Color(0xFF005740),
+    surfaceContainer = Color(0xFFF3F8F6), surfaceContainerHigh = Color(0xFFECF4F0),
+    surfaceContainerHighest = Color(0xFFE2EEE9), surfaceContainerLow = Color(0xFFF7FBF9),
+    outline = Color(0xFF71867F), outlineVariant = Color(0xFFD8E5DF),
+    error = Color(0xFFB42329)
 )
 private val Shape = RoundedCornerShape(24.dp)
 
@@ -165,7 +179,11 @@ class StudioActivity : ComponentActivity() {
     private var hsProtected by mutableStateOf(true)
     private var hsDirty by mutableStateOf(false)
     private var hsDown by mutableStateOf(setOf<String>())
-    private var hsClients by mutableStateOf(mapOf<String, String>())
+    private var hsClients by mutableStateOf(mapOf<String, DeviceTraffic?>())
+    private var hsSaved = mapOf("default" to "block")
+    private var hsSavedProtection by mutableStateOf(true)
+    private var hsStale by mutableStateOf(false)
+    private var resumed by mutableStateOf(false)
     private var hsBytes = emptyMap<String, Pair<Long, Long>>()
     private var hsTime = 0L
     private var hsLoading = false
@@ -187,8 +205,28 @@ class StudioActivity : ComponentActivity() {
     private var setupShowDetails by mutableStateOf(false)
     private var privateWebUrl by mutableStateOf<String?>(null)
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("page", tab)
+        if (hsDirty) {
+            outState.putStringArrayList("routeMacs", ArrayList(hsDraft.keys))
+            outState.putStringArrayList("routeTargets", ArrayList(hsDraft.values))
+            outState.putBoolean("protect", hsProtected)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        tab = savedInstanceState?.getInt("page")?.coerceIn(0, 2) ?: 0
+        savedInstanceState?.let { saved ->
+            val keys = saved.getStringArrayList("routeMacs")
+            val targets = saved.getStringArrayList("routeTargets")
+            if (keys != null && targets != null && keys.size == targets.size && "default" in keys) {
+                hsDraft = keys.zip(targets).toMap()
+                hsProtected = saved.getBoolean("protect", true)
+                hsDirty = true
+            }
+        }
         core = CoreClient(this)
         allowDirect = ReconnectService.directAllowed(this)
         autoReconnect = ReconnectService.enabled(this)
@@ -282,9 +320,9 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun selectTab(next: Int) {
-        if (next == 1) {
-            if (!busy) startActivity(Intent(this, RoutingActivity::class.java))
-            return
+        if (next == 1 && !busy) {
+            readHotspot()
+            loadProfiles()
         }
         if (tab == next) {
             if (next == 0 && !checkingExit && !busy) refresh()
@@ -308,18 +346,21 @@ class StudioActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         syncNoticePermission()
         if (returningFromWeb) refreshPanelNotice = true
         if (tab == 0) enterHome()
-        else if (returningFromWeb) {
+        else {
             refresh()
             readHotspot()
+            if (tab == 1) loadProfiles()
         }
         if (returningFromWeb) { report = ""; preferredId = "" }
         returningFromWeb = false
     }
 
     override fun onPause() {
+        resumed = false
         leaveHome()
         super.onPause()
     }
@@ -413,8 +454,10 @@ class StudioActivity : ComponentActivity() {
             val lines = result.output.lines()
             if (!result.ok || "HS_V1" !in lines) {
                 if (hotspotState == "loading" || hotspotState == "legacy") hotspotState = "legacy"
+                else hsStale = true
                 return@tether
             }
+            hsStale = false
             hotspotState = when {
                 "HS_ON" in lines -> "on"
                 "HS_OFF" in lines -> "off"
@@ -422,7 +465,7 @@ class StudioActivity : ComponentActivity() {
                 else -> "repair"
             }
             val routes = mutableMapOf("default" to "block")
-            val clients = linkedMapOf<String, String>()
+            val clients = linkedMapOf<String, DeviceTraffic?>()
             val counts = mutableMapOf<String, Pair<Long, Long>>()
             val now = android.os.SystemClock.elapsedRealtime()
             val elapsed = (now - hsTime).coerceAtLeast(1)
@@ -432,26 +475,29 @@ class StudioActivity : ComponentActivity() {
                 if (fields.size == 3 && fields[0] == "RULE") {
                     if (fields[1] in listOf("1","0")) {
                         routes["default"] = fields[2]
-                        if (!hsDirty) hsProtected = fields[1] == "1"
+                        hsSavedProtection = fields[1] == "1"
+                        if (!hsDirty) hsProtected = hsSavedProtection
                     } else routes[fields[1]] = fields[2]
                 }
                 if (fields.size != 4 || fields[0] != "CLIENT") continue
                 val mac = fields[1]
                 val up = fields[2].toLongOrNull()
                 val down = fields[3].toLongOrNull()
-                clients[mac] = ""
+                clients[mac] = null
                 if (up == null || down == null) continue
                 counts[mac] = up to down
                 val old = hsBytes[mac]
-                fun size(n: Long) = android.text.format.Formatter.formatShortFileSize(this, n)
-                val speed = if (old == null || elapsed > 15000 || up < old.first || down < old.second) ""
-                    else " · ↑ " + size((up-old.first)*1000/elapsed) + "/s ↓ " + size((down-old.second)*1000/elapsed) + "/s"
-                clients[mac] = "↑ " + size(up) + "  ↓ " + size(down) + speed
+                val valid = old != null && elapsed in 500L..15000L && up >= old.first && down >= old.second
+                clients[mac] = DeviceTraffic(up, down,
+                    if (valid && old != null) (up-old.first)*1000/elapsed else null,
+                    if (valid && old != null) (down-old.second)*1000/elapsed else null)
             }
             hsBytes = counts
             hsTime = now
             hsClients = clients
+            hsSaved = routes
             if (!hsDirty) hsDraft = routes
+            else hsDirty = hsDraft != routes || hsProtected != hsSavedProtection
         }
     }
 
@@ -466,7 +512,11 @@ class StudioActivity : ComponentActivity() {
         core.tether(verb, payload) { result ->
             busy = false
             if (result.ok) {
-                if (verb != "stop") hsDirty = false
+                if (verb != "stop") {
+                    hsDirty = false
+                    hsSaved = hsDraft
+                    hsSavedProtection = hsProtected
+                }
                 hsBytes = emptyMap()
             } else {
                 dialog = getString(when {
@@ -567,57 +617,85 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun AppContent() {
-        val tabs = listOf(stringResource(R.string.nav_home), stringResource(R.string.nav_routing), stringResource(R.string.nav_settings))
-        val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Apps, Icons.Rounded.Settings)
+        val tabs = listOf(stringResource(R.string.nav_home), stringResource(R.string.hotspot_title),
+            stringResource(R.string.nav_settings))
+        val icons = listOf(Icons.Rounded.Home, Icons.Rounded.WifiTethering, Icons.Rounded.Settings)
+        val pages = rememberSaveableStateHolder()
+        var info by remember { mutableStateOf(false) }
+        BackHandler(enabled = tab != 0 && !info && !form && dialog.isBlank() && !setupVisible) { selectTab(0) }
         Scaffold(
             containerColor = Midnight,
             topBar = {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp, top = 16.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Security, null, tint = Blue, modifier = Modifier.size(35.dp))
-                    Spacer(Modifier.width(11.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("AlSayed Proxy", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = White)
+                Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (tab == 0) {
+                        Box(Modifier.size(38.dp).background(Blue, RoundedCornerShape(13.dp)),
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Security, null, tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(24.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
                     }
-                    IconButton(onClick = { selectTab(2) }) {
-                        Icon(Icons.Rounded.Settings, "Settings", tint = Secondary)
+                    Text(if (tab == 0) stringResource(R.string.dashboard_title) else tabs[tab],
+                        Modifier.weight(1f), fontSize = if (tab == 0) 21.sp else 25.sp,
+                        fontWeight = FontWeight.Bold, color = White, letterSpacing = 0.sp)
+                    if (tab == 1) {
+                        IconButton(onClick = { info = true }) {
+                            Icon(Icons.Rounded.Info, stringResource(R.string.dashboard_info), tint = Secondary)
+                        }
+                    }
+                    if (tab != 2) {
+                        IconButton(enabled = !busy, onClick = {
+                            if (tab == 0) { refresh(); loadProfiles() } else { readHotspot(); loadProfiles() }
+                        }) { Icon(Icons.Rounded.Refresh, stringResource(R.string.dashboard_refresh)) }
                     }
                 }
             },
             bottomBar = {
-                NavigationBar(containerColor = Layer, tonalElevation = 0.dp) {
-                    tabs.forEachIndexed { i, name ->
-                        NavigationBarItem(
-                            selected = tab == i,
-                            onClick = { selectTab(i) },
-                            icon = { Icon(icons[i], name) },
-                            label = { Text(name, fontSize = 11.sp) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Blue, selectedTextColor = Blue,
-                                indicatorColor = Layer2, unselectedIconColor = Secondary,
-                                unselectedTextColor = Secondary
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    NavigationBar(containerColor = Layer, tonalElevation = 0.dp) {
+                        tabs.forEachIndexed { i, name ->
+                            NavigationBarItem(
+                                selected = tab == i, onClick = { selectTab(i) },
+                                icon = { Icon(icons[i], null) },
+                                label = { Text(name, fontSize = 12.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Medium) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Blue, selectedTextColor = Blue,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = Secondary, unselectedTextColor = Secondary
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
         ) { inset ->
             AnimatedContent(
                 targetState = tab,
-                modifier = Modifier.fillMaxSize().padding(inset),
-                transitionSpec = {
-                    (fadeIn(tween(260)) + slideInHorizontally(tween(330)) { it / 7 })
-                        .togetherWith(fadeOut(tween(160)) + slideOutHorizontally(tween(230)) { -it / 9 })
-                },
+                modifier = Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset),
+                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
                 label = "Page navigation"
             ) { page ->
-                when (page) {
-                    0 -> HomeScreen()
-                    else -> SettingsScreen()
+                pages.SaveableStateProvider(page) {
+                    when (page) {
+                        0 -> HomeScreen()
+                        1 -> HotspotScreen()
+                        else -> SettingsScreen()
+                    }
                 }
             }
+        }
+        if (info) {
+            AlertDialog(onDismissRequest = { info = false },
+                icon = { Icon(Icons.Rounded.WifiTethering, null) },
+                title = { Text(stringResource(R.string.dashboard_info)) },
+                text = { Text(stringResource(R.string.hs_note)) },
+                confirmButton = { TextButton(onClick = { info = false }) { Text(stringResource(R.string.dashboard_ok)) } })
         }
 
         SetupDialog()
@@ -699,12 +777,14 @@ class StudioActivity : ComponentActivity() {
         }
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             item(key = "device") {
                 Card(Modifier.fillMaxWidth(), shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-                    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(
+                        Blue.copy(alpha = if (connected) .09f else .035f), Color.Transparent)))
+                        .padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.device_proxy), color = White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, modifier = Modifier.weight(1f))
                             Surface(color = Layer2, shape = RoundedCornerShape(30.dp)) {
@@ -718,9 +798,12 @@ class StudioActivity : ComponentActivity() {
                                 }), color = tint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
                             }
                         }
-                        Spacer(Modifier.height(20.dp))
-                        Box(Modifier.size(132.dp).clip(CircleShape).background(Layer2)
-                            .border(2.dp, if (connected) tint else Blue, CircleShape)
+                        Spacer(Modifier.height(12.dp))
+                        val signal by animateColorAsState(if (connected) tint else Blue, label = "Connection")
+                        Box(Modifier.size(154.dp).background(signal.copy(alpha = .07f), CircleShape)
+                            .border(1.dp, signal.copy(alpha = .15f), CircleShape)
+                            .padding(10.dp).clip(CircleShape).background(Layer)
+                            .border(2.dp, signal.copy(alpha = .8f), CircleShape)
                             .clickable(enabled = installed && !busy) {
                                 ask(getString(if (connected) R.string.confirm_stop else R.string.confirm_start)) {
                                     operate(if (connected) "stop" else "start") { refresh() }
@@ -758,7 +841,7 @@ class StudioActivity : ComponentActivity() {
             }
             item(key = "profiles-title") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.profiles_title), color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.profiles_title), color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     FilledTonalButton(onClick = { editing = null; form = true }, enabled = installed && !busy) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
@@ -770,94 +853,44 @@ class StudioActivity : ComponentActivity() {
                 Text(stringResource(R.string.profiles_empty), color = Secondary, modifier = Modifier.padding(vertical = 12.dp))
             }
             items(entries, key = { it.id }) { item -> ProfileCard(item) }
-            item(key = "hotspot") { HotspotCard() }
         }
     }
 
     @Composable
-    private fun HotspotCard() {
-        Card(Modifier.fillMaxWidth(), shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.WifiTethering, null, tint = Blue, modifier = Modifier.size(27.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(stringResource(R.string.hotspot_title), fontWeight = FontWeight.SemiBold, fontSize = 19.sp, color = White)
-                }
-                var expanded by rememberSaveable { mutableStateOf(false) }
-                val managed = hotspotState in listOf("on", "changed", "repair")
-                val ready = hotspotState == "on" || hotspotState == "off"
-                val options = linkedMapOf("block" to stringResource(R.string.hs_block),
-                    "direct" to stringResource(R.string.direct))
-                entries.forEach { options[it.id] = it.name }
-                hsDraft.values.forEach { if (it !in options) options[it] = stringResource(R.string.hs_missing) }
-                LaunchedEffect(expanded, hotspotState) {
-                    while (expanded && ready) {
-                        kotlinx.coroutines.delay(5000)
-                        if (watchingHome && !busy) readHotspot()
-                    }
-                }
-                Text(stringResource(when (hotspotState) {
-                    "on" -> R.string.hs_on
-                    "off" -> R.string.hs_off
-                    "changed" -> R.string.hs_changed
-                    "repair" -> R.string.hs_repair
-                    "legacy" -> R.string.net_update
-                    else -> R.string.hs_loading
-                }), color = if (hotspotState == "on") Blue else Secondary)
-                if (hsDown.isNotEmpty()) {
-                    Text(stringResource(if (hsProtected) R.string.hs_down else R.string.hs_fallback) +
-                        " " + hsDown.joinToString { options[it] ?: "?" }, color = Coral)
-                }
-                if (managed) {
-                    OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
-                        ask(getString(R.string.hs_stop_warn)) { setTether("stop") }
-                    }) { Text(stringResource(R.string.hs_stop)) }
-                }
-                if (ready) {
-                    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
-                        expanded = !expanded
-                        if (expanded) readHotspot()
-                    }) {
-                        Text(stringResource(R.string.hs_manage) + " (" + hsClients.size + ") " + if (expanded) "▴" else "▾")
-                    }
-                }
-                if (expanded && ready) {
-                    Text(stringResource(R.string.hs_default), fontWeight = FontWeight.Bold)
-                    SettingsChoice(options, hsDraft.getValue("default"), !busy) {
-                        hsDraft = hsDraft + ("default" to it)
-                        hsDirty = true
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.hs_protect), Modifier.weight(1f))
-                        Switch(checked = hsProtected, enabled = !busy, onCheckedChange = { enabled ->
-                            if (enabled) { hsProtected = true; hsDirty = true }
-                            else ask(getString(R.string.hs_warn)) { hsProtected = false; hsDirty = true }
-                        })
-                    }
-                    Text(stringResource(R.string.hs_note), color = Secondary, fontSize = 12.sp)
-                    val clients = hsClients.keys + (hsDraft.keys - "default")
-                    if (clients.isEmpty()) Text(stringResource(R.string.hs_empty), color = Secondary)
-                    val clientOptions = linkedMapOf("inherit" to stringResource(R.string.hs_inherit)) + options
-                    for (mac in clients) key(mac) {
-                        Text(mac + if (mac in hsClients) "" else " · " + stringResource(R.string.hs_saved),
-                            fontWeight = FontWeight.SemiBold)
-                        hsClients[mac]?.takeIf { it.isNotBlank() }?.let { Text(it, color = Secondary, fontSize = 12.sp) }
-                        SettingsChoice(clientOptions, hsDraft[mac] ?: "inherit", !busy) { choice ->
-                            hsDraft = if (choice == "inherit") hsDraft - mac else hsDraft + (mac to choice)
-                            hsDirty = true
-                        }
-                    }
-                    if (hsDirty) Text(stringResource(R.string.hs_pending), color = Amber)
-                    if (!managed && hsDirty) {
-                        OutlinedButton(onClick = { setTether("save") }, enabled = !busy,
-                            modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.hs_save)) }
-                    }
-                    Button(onClick = { setTether("start") }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(if (managed) R.string.hs_apply else R.string.hs_start))
-                    }
-                }
+    private fun HotspotScreen() {
+        LaunchedEffect(resumed, tab) {
+            while (resumed && tab == 1) {
+                kotlinx.coroutines.delay(5000)
+                if (resumed && tab == 1 && !busy && hotspotState != "legacy") readHotspot()
             }
         }
+        fun updateProtection(value: Boolean) {
+            hsProtected = value
+            hsDirty = hsDraft != hsSaved || hsProtected != hsSavedProtection
+        }
+        HotspotDashboard(
+            state = hotspotState, profiles = entries, clients = hsClients, draft = hsDraft,
+            protection = hsProtected, appliedProtection = hsSavedProtection, down = hsDown,
+            dirty = hsDirty, busy = busy, stale = hsStale,
+            onRoute = { mac, value ->
+                hsDraft = if (value == "inherit") hsDraft - mac else hsDraft + (mac to value)
+                hsDirty = hsDraft != hsSaved || hsProtected != hsSavedProtection
+            },
+            onProtect = { enabled ->
+                if (enabled) updateProtection(true)
+                else ask(getString(R.string.hs_warn)) { updateProtection(false) }
+            },
+            onUndo = { hsDraft = hsSaved; updateProtection(hsSavedProtection) },
+            onAction = { action ->
+                when {
+                    action == "stop" -> ask(getString(R.string.hs_stop_warn)) { setTether("stop") }
+                    action == "start" && hotspotState == "on" ->
+                        ask(getString(R.string.dashboard_warning)) { setTether("start") }
+                    else -> setTether(action)
+                }
+            },
+            onSettings = { selectTab(2) }, onRefresh = { readHotspot(); loadProfiles() }
+        )
     }
 
     @Composable
@@ -883,13 +916,16 @@ class StudioActivity : ComponentActivity() {
             colors = CardDefaults.cardColors(containerColor = Layer)
         ) {
             Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = Blue, modifier = Modifier.size(25.dp))
+                Box(Modifier.size(42.dp).background(MaterialTheme.colorScheme.primaryContainer,
+                    RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = Blue, modifier = Modifier.size(23.dp))
+                }
                 Spacer(Modifier.width(15.dp))
                 Column(Modifier.weight(1f)) {
                     Text(title, fontSize = 15.sp, color = White, fontWeight = FontWeight.SemiBold)
                     Text(desc, fontSize = 12.sp, color = Secondary)
                 }
-                Icon(Icons.Rounded.ArrowForwardIos, null, tint = Secondary,
+                Icon(Icons.AutoMirrored.Rounded.ArrowForwardIos, null, tint = Secondary,
                     modifier = Modifier.size(15.dp))
             }
         }
@@ -929,7 +965,8 @@ class StudioActivity : ComponentActivity() {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(item.name, color = White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                        Text(item.name, color = White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(4.dp))
                         if (item.transport != "both") Text(modeLabel(item.transport), color = Secondary, fontSize = 12.sp)
                         if (live != null) Text(stringResource(R.string.exit_active), color = Blue, fontSize = 12.sp)
@@ -942,7 +979,7 @@ class StudioActivity : ComponentActivity() {
                     }
                     Box {
                         IconButton(onClick = { menu = true }) {
-                            Icon(Icons.Rounded.MoreVert, "More profile actions", tint = Secondary)
+                            Icon(Icons.Rounded.MoreVert, stringResource(R.string.dashboard_more), tint = Secondary)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.profile_edit)) },
@@ -956,7 +993,7 @@ class StudioActivity : ComponentActivity() {
                             DropdownMenuItem(text = { Text(stringResource(R.string.profile_delete), color = Coral) },
                                 enabled = !connected && !busy,
                                 leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = Coral) },
-                                onClick = { menu = false; ask("Delete " + item.name + "?") {
+                                onClick = { menu = false; ask(getString(R.string.dashboard_delete, item.name)) {
                                     actionProfile("delete", item)
                                 } })
                         }
@@ -971,7 +1008,7 @@ class StudioActivity : ComponentActivity() {
                         shape = RoundedCornerShape(14.dp)
                     ) { Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(R.string.profile_test)) }
                     Button(
-                        onClick = { ask("Connect with " + item.name + "? This changes transparent routing.") {
+                        onClick = { ask(getString(R.string.dashboard_use, item.name)) {
                             actionProfile("connect", item)
                         } },
                         enabled = !busy, modifier = Modifier.weight(1.2f),
@@ -986,7 +1023,9 @@ class StudioActivity : ComponentActivity() {
     private fun SettingsScreen() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.nav_settings), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            ActionCard(stringResource(R.string.nav_routing), stringResource(R.string.dashboard_routing), Icons.Rounded.Apps) {
+                if (!busy) startActivity(Intent(this@StudioActivity, RoutingActivity::class.java))
+            }
             Text(stringResource(R.string.group_engine), color = Blue, fontWeight = FontWeight.SemiBold)
             ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
                 ask(getString(R.string.setup_confirm)) { beginSetup() }
@@ -1058,31 +1097,27 @@ class StudioActivity : ComponentActivity() {
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
                 Column(Modifier.padding(15.dp)) {
                     Text(stringResource(R.string.theme_title), fontWeight = FontWeight.SemiBold)
-                    listOf("system" to R.string.system_default, "light" to R.string.light_mode, "dark" to R.string.dark_mode).forEach { (value, label) ->
-                        Row(Modifier.fillMaxWidth().clickable {
-                            appearance = value
-                            getSharedPreferences("alsayed-ui", MODE_PRIVATE).edit().putString("appearance", value).apply()
-                        }, verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = appearance == value, onClick = {
-                                appearance = value
-                                getSharedPreferences("alsayed-ui", MODE_PRIVATE).edit().putString("appearance", value).apply()
-                            })
-                            Text(stringResource(label))
-                        }
+                    SettingsChoice(linkedMapOf(
+                        "system" to stringResource(R.string.system_default),
+                        "light" to stringResource(R.string.light_mode),
+                        "dark" to stringResource(R.string.dark_mode)
+                    ), appearance, !busy) { value ->
+                        appearance = value
+                        getSharedPreferences("alsayed-ui", MODE_PRIVATE).edit().putString("appearance", value).apply()
                     }
                     if (Build.VERSION.SDK_INT >= 33) {
-                        Text(stringResource(R.string.language_title), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                        Text(stringResource(R.string.language_title), fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 10.dp))
                         val manager = getSystemService(LocaleManager::class.java)
-                        val current = manager?.applicationLocales?.get(0)?.language.orEmpty()
-                        listOf("" to R.string.system_default, "en" to R.string.english, "ar" to R.string.arabic).forEach { (value, label) ->
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) {
-                                manager?.applicationLocales = if (value.isEmpty()) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(value)
-                            }) {
-                                RadioButton(selected = current == value, enabled = !busy, onClick = {
-                                    manager?.applicationLocales = if (value.isEmpty()) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(value)
-                                })
-                                Text(stringResource(label))
-                            }
+                        val language = manager?.applicationLocales?.get(0)?.language.orEmpty()
+                        val languages = linkedMapOf(
+                            "" to stringResource(R.string.system_default),
+                            "en" to stringResource(R.string.english),
+                            "ar" to stringResource(R.string.arabic)
+                        )
+                        SettingsChoice(languages, language.takeIf { it in languages } ?: "", !busy) { value ->
+                            manager?.applicationLocales = if (value.isEmpty()) LocaleList.getEmptyLocaleList()
+                                else LocaleList.forLanguageTags(value)
                         }
                     }
                 }
@@ -1102,7 +1137,8 @@ class StudioActivity : ComponentActivity() {
                 if (report.isNotEmpty()) dialog = report.take(4000)
                 else operate("check") { dialog = report.take(4000) }
             }
-            Text("0.5.0-dashboard-dev", color = Secondary, fontSize = 12.sp)
+            Text(stringResource(R.string.dashboard_title) + "  ·  " + BuildConfig.VERSION_NAME,
+                Modifier.fillMaxWidth().padding(vertical = 8.dp), textAlign = TextAlign.Center, color = Secondary, fontSize = 12.sp)
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -1143,7 +1179,7 @@ class StudioActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(title), Modifier.weight(1f), color = White, fontWeight = FontWeight.Bold)
-                    Text(if (expanded) "▴" else "▾", color = Blue)
+                    Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Secondary)
                 }
                 if (expanded) {
                     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp),
@@ -1432,7 +1468,8 @@ class StudioActivity : ComponentActivity() {
         var expanded by remember { mutableStateOf(false) }
         Box {
             OutlinedButton(enabled = enabled, onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(options.getValue(value) + " ▾")
+                Text(options.getValue(value), Modifier.weight(1f))
+                Icon(Icons.Rounded.ExpandMore, null)
             }
             DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
                 options.forEach { (key, label) ->

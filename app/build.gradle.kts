@@ -12,11 +12,11 @@ android {
         applicationId = "com.alsayed.proxy"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.5.0-dashboard-dev"
+        versionCode = 10
+        versionName = "0.5.1"
     }
 
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

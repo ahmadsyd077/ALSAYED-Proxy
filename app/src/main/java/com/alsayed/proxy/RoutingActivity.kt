@@ -6,6 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -129,21 +135,28 @@ class RoutingActivity : ComponentActivity() {
                 Icon(Icons.Rounded.Refresh, stringResource(R.string.ar_refresh))
             }
         }
-        TabRow(selectedTabIndex = modes.keys.indexOf(mode)) {
+        TabRow(selectedTabIndex = modes.keys.indexOf(mode), containerColor = MaterialTheme.colorScheme.surface) {
             modes.forEach { (value, label) ->
                 Tab(selected = mode == value, enabled = !busy,
                     onClick = { mode = value; marked = false },
-                    text = { Text(stringResource(label)) })
+                    text = { Text(stringResource(label), maxLines = 2, style = MaterialTheme.typography.labelLarge) })
             }
         }
         Text(stringResource(when (mode) {
             "exclude" -> R.string.ar_bypass_hint
             "only" -> R.string.ar_proxy_hint
             else -> R.string.ar_all_info
-        }), Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
+        }), Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(search, { search = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            trailingIcon = if (search.isEmpty()) null else ({
+                IconButton(onClick = { search = "" }) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.dashboard_clear_search))
+                }
+            }),
             placeholder = { Text(stringResource(R.string.ar_search)) })
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(selected = showSystem, onClick = { showSystem = !showSystem },
                 label = { Text(stringResource(R.string.ar_system)) })
             if (editable) {
@@ -165,19 +178,21 @@ class RoutingActivity : ComponentActivity() {
                 }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     AppIcon(app.pkg)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(app.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(app.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                         Text(app.pkg + " · " + app.id.substringBefore('|'), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (app.id in state.system) Text(stringResource(R.string.ar_badge), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (editable) Checkbox(checked = checked, onCheckedChange = null)
                 }
+                HorizontalDivider(Modifier.padding(start = 48.dp), color = MaterialTheme.colorScheme.outlineVariant)
             }
             item { Text(stringResource(R.string.routing_shared), style = MaterialTheme.typography.bodySmall) }
         }
         if (mode == "only" && selected.isEmpty()) Text(stringResource(R.string.ar_none), color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Button(onClick = { prompt = "save" }, enabled = !busy && dirty, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = { prompt = "save" }, enabled = !busy && dirty,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp)) {
             Text(stringResource(R.string.ar_apply))
         }
         if (prompt.isNotEmpty()) {
