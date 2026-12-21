@@ -443,6 +443,7 @@ install_engine(){
 
 # Called under the installer lock, with the previous core backed up.
 migrate_default_dns(){
+ [ ! -f "$BASE/dns-provider" ] || return 0
  [ -f "$CFG" ] || return 0
  [ ! -f "$BASE/active" ] && [ ! -f "$BASE/transition" ] || return 1
  # Only replace the stock v7 DNS stanza. Never rewrite SOCKS endpoints.
@@ -480,6 +481,38 @@ engine_test(){
 }
 
 # Restrict forwarded application traffic only. DNS and control probes still use proxy TCP.
+dns_provider(){
+ provider=google
+ if [ -f "$BASE/dns-provider" ]; then provider=$(cat "$BASE/dns-provider") || return 1; fi
+ case "$provider" in
+  google) dns_ip=8.8.8.8; dns_host=dns.google;;
+  cloudflare) dns_ip=1.1.1.1; dns_host=cloudflare-dns.com;;
+  quad9) dns_ip=9.9.9.9; dns_host=dns.quad9.net;;
+  *) return 1;;
+ esac
+}
+dns_save(){
+ [ ! -e "$BASE/active" ] && [ ! -e "$BASE/transition" ] || return 1
+ case "$1" in google|cloudflare|quad9) ;; *) return 1;; esac
+ printf '%s\n' "$1" > "$BASE/dns-provider.tmp" && mv "$BASE/dns-provider.tmp" "$BASE/dns-provider"
+}
+apply_dns(){
+ [ -f "$BASE/dns-provider" ] || return 0
+ dns_provider || return 1
+ # Limit rewriting to the managed DoH block, never the outbound server.
+ awk -v ip="$dns_ip" -v host="$dns_host" '
+ /^ "dns":\{$/ {d=1}
+ /^ },$/ {d=0}
+ d && /"tag":"remote-dns"/ {tag++}
+ d && /"type":"https"/ {https++}
+ d && /^   "server":"[0-9.]+",$/ {n++; $0="   \"server\":\"" ip "\","}
+ d && /^    "server_name":"[a-z0-9.-]+"$/ {m++; $0="    \"server_name\":\"" host "\""}
+ {print}
+ END {if(tag!=1 || https!=1 || n!=1 || m!=1) exit 1}
+ ' "$1" > "$1.dns" && "$BIN" check -c "$1.dns" && mv "$1.dns" "$1" || {
+  rm -f "$1.dns"; return 1
+ }
+}
 apply_transport(){
  case "$transport" in
   both) return 0;;
@@ -599,7 +632,7 @@ change(){
  }
 }
 JSON
- apply_transport || { rm -f "$CFG.new" "$CFG.transport"; return 1; }
+ apply_dns "$CFG.new" && apply_transport || { rm -f "$CFG.new" "$CFG.transport"; return 1; }
 
  if [ "${TEST_ONLY:-0}" = 2 ]; then
  if "$BIN" check -c "$CFG.new" && timeout 30 "$BIN" -c "$CFG.new" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace &&
@@ -818,6 +851,7 @@ start(){
  }
 
  [ -f "$CFG" ] || change || return 1
+ apply_dns "$CFG" || return 1
 
  "$BIN" check -c "$CFG" || return 1
  [ "${PRECHECKED:-0}" = 1 ] || timeout 30 "$BIN" -c "$CFG" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace || return 1
@@ -1114,6 +1148,8 @@ case "${1:-menu}" in
  stop) explicit_stop;;
  change) change;;
  test-profile) TEST_ONLY=1 change;;
+ dns-save) dns_save "$2";;
+ dns-read) dns_provider && echo "DNS_PROVIDER=$provider";;
  switch-profile) switch_profile;;
  switch-transport)
   case "${2:-}" in tcp|udp|uot) transport=$2;; *) exit 1;; esac
@@ -2020,8 +2056,8 @@ function renderDiagnostics(){
   ['Timezone',info.timezone]
  ]);
  rows('dnsRows',[
-  ['Default provider','Google'],
-  ['Default server','8.8.8.8'],
+  ['DNS provider','See app settings'],
+  
   ['Protocol','DNS over HTTPS'],
   ['Configured route','SOCKS5'],
   ['DNS leak result','Independent test required']
@@ -2165,8 +2201,8 @@ renderDiagnostics=function(){
  oldRender();
 
  rows('dnsRows',[
-  ['Default provider','Google'],
-  ['Default resolver','8.8.8.8'],
+  ['DNS provider','See app settings'],
+  
   ['Port','443'],
   ['Protocol','DNS over HTTPS'],
   ['Configured route','SOCKS5'],
@@ -2660,7 +2696,7 @@ refresh=async function(){
 #diagnostics .section{margin-top:16px} #diagnostics .card{padding:16px} #fullScan{background:#30d158;color:#262626;width:100%;margin-bottom:8px} .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.metrics div{background:#1c1c1c;border:1px solid #303030;border-radius:14px;padding:14px 4px;text-align:center}.metrics strong{display:block;margin-top:8px;overflow-wrap:anywhere} #privacyPanel{margin:0 0 12px} .privacyDetail{background:#141414;padding:8px;border-radius:8px}
 </style><script>
 (()=>{const d=$('diagnostics'), p=$('privacyPanel'), q=$('checkProgress');d.innerHTML=`<div class="pagehead"><span class="eyebrow">NETWORK HEALTH</span><h2>Diagnostics</h2><p>Check connectivity and privacy in one place.</p></div><button id="fullScan">Run Full Network Check</button><div id="progressSlot"></div><div class="card"><span class="label">Public IP</span><div class="ip" id="diagIP">--</div><div id="geoRows"></div><button id="lookup" class="wide" onclick="lookupIP()">Get IP details</button></div><div class="metrics"><div>TCP<strong id="mt">--</strong></div><div>UDP<strong id="mu">--</strong></div><div>STUN latency<strong id="ml">--</strong></div></div><div id="privacySlot"></div><div class="card"><strong>DNS Configuration</strong><div id="dnsRows"></div></div><div class="card"><strong>System Status</strong><div id="sysRows"></div></div><details class="card"><summary>NAT &amp; STUN Details</summary><div id="testRows"></div></details><small id="lastScan"></small>`;$('privacySlot').append(p);$('progressSlot').append(q);
-renderDiagnostics=function(){ $('diagIP').textContent=publicIP||'Unavailable';rows('geoRows',[['Country',countryName(countryCode)],['Location',[info.city,info.region].filter(Boolean).join(', ')],['ISP',info.org],['ASN',info.asn],['Timezone',info.timezone]]);for(const [id,v] of [['mt',tcp],['mu',udp],['ml',stunLatency]]){$(id).textContent=v;$(id).style.color=v==='PASS'?'#30d158':v==='FAIL'?'#ff6961':'';}rows('dnsRows',[['Default provider','Google'],['Default resolver','8.8.8.8'],['Protocol','DoH'],['Route','SOCKS5']]);rows('sysRows',[['Engine',$('engine').textContent],['Kill Switch',$('guard').textContent],['TPROXY',$('routing').textContent],['IPv6',$('ipv6').textContent]]);rows('testRows',[['Engine IP',engineIP],['STUN IP',stunIP],['Port',stunPort],['NAT mapping',natMapping],['NAT filtering',natFiltering]]);$('lastScan').textContent='Last check: '+checkedAt;};
+renderDiagnostics=function(){ $('diagIP').textContent=publicIP||'Unavailable';rows('geoRows',[['Country',countryName(countryCode)],['Location',[info.city,info.region].filter(Boolean).join(', ')],['ISP',info.org],['ASN',info.asn],['Timezone',info.timezone]]);for(const [id,v] of [['mt',tcp],['mu',udp],['ml',stunLatency]]){$(id).textContent=v;$(id).style.color=v==='PASS'?'#30d158':v==='FAIL'?'#ff6961':'';}rows('dnsRows',[['DNS provider','See app settings'],['Protocol','DoH'],['Route','SOCKS5']]);rows('sysRows',[['Engine',$('engine').textContent],['Kill Switch',$('guard').textContent],['TPROXY',$('routing').textContent],['IPv6',$('ipv6').textContent]]);rows('testRows',[['Engine IP',engineIP],['STUN IP',stunIP],['Port',stunPort],['NAT mapping',natMapping],['NAT filtering',natFiltering]]);$('lastScan').textContent='Last check: '+checkedAt;};
 const scan=diagnose;let running=false;diagnose=async function(){if(running||busy)return;running=true;$('fullScan').disabled=true;$('fullScan').textContent='Running diagnostics…';try{await scan();}finally{running=false;$('fullScan').disabled=false;$('fullScan').textContent='Run Full Network Check';renderDiagnostics();}};$('fullScan').onclick=()=>diagnose();renderDiagnostics();})();
 </script><style>
 :root{--bg:#101010;--card:#1b1b1b;--border:#323232;--text:#f3f6fc;--muted:#adadad;--accent:#30d158;--danger:#ff6961}body{background:var(--bg);color:var(--text)}main{max-width:520px;padding:22px 18px 100px}header{padding:0 0 18px;border-bottom:1px solid var(--border);margin-bottom:20px}h1{font-size:25px;letter-spacing:2px}header small{font-size:10px;letter-spacing:1.5px}.local-tag{color:var(--accent);border:1px solid #4e4e4e;padding:6px 9px;border-radius:20px}.card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:18px;box-shadow:none}#home>.card:first-child{background:linear-gradient(120deg,#292929,#222222);border-color:#434343}.ip{color:#d2d2d2;font-size:29px}#copy{padding:7px 12px;font-size:12px}.hero{min-height:0;padding:25px 0 28px;gap:5px}.hero h2{margin:12px 0 0;font-size:23px}.power{width:112px;height:112px;background:#252525;border:2px solid #616161;color:#b6b6b6;box-shadow:0 0 0 8px #ffffff04}.power svg{width:44px;height:44px}.power.on{background:#323232;color:var(--accent);border-color:var(--accent);box-shadow:0 0 0 8px #30d15811}.power.off{background:#282828;color:#bdbdbd}.power.warning{color:#ffbf47}.profiles-heading{display:flex;align-items:center;justify-content:space-between;margin:6px 0 14px}.profiles-heading h2{margin:3px 0;font-size:23px}button{background:#2b2b2b;border:1px solid #414141;border-radius:12px;min-height:42px;padding:10px 14px}button.primary{background:#c0c0c0;color:#202020;border-color:transparent}button:focus-visible,summary:focus-visible{outline:2px solid #c0c0c0;outline-offset:3px}.profile-card{padding:16px;margin-bottom:10px}.profile-card>strong{font-size:17px}.profile-card>p{font-size:12px;margin:6px 0 14px;overflow-wrap:anywhere}.profile-buttons{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.profile-buttons>button{flex:1}.profile-more{flex:0 0 auto}.profile-more summary{padding:11px 9px;min-height:42px}.profile-more button{display:block;width:100%;margin:5px 0}.danger-action{color:var(--danger)}.empty{padding:22px 12px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:16px}.system-details{margin-top:16px;padding:14px}.system-details .grid{margin:16px 0;gap:16px}.system-details .value{font-size:12px}#profileForm button{margin-top:8px}#profileResult:empty{display:none}#profileResult{color:#c6c6c6}nav{max-width:520px;background:#161616;border-color:var(--border);z-index:10}nav button.selected{color:#c0c0c0;background:#272727}nav button{min-height:55px}footer{opacity:.8}#notice{overflow-wrap:anywhere}#diagnostics .card,#privacyPanel{background:var(--card);border-color:var(--border)}#fullScan{background:#c0c0c0;color:#202020}.good{color:var(--accent)}[hidden]{display:none!important}

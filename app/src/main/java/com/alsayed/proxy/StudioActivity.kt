@@ -874,6 +874,7 @@ class StudioActivity : ComponentActivity() {
             ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
                 ask(getString(R.string.setup_confirm)) { beginSetup() }
             }
+            DnsProviderCard()
             Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -973,6 +974,39 @@ class StudioActivity : ComponentActivity() {
                     it.matches(Regex("http://127\\.0\\.0\\.1:8787/#[0-9a-f]{64}"))
                 }?.takeIf { r.ok }
                 if (privateWebUrl == null) dialog = getString(R.string.web_unavailable)
+            }
+        }
+    }
+
+    @Composable
+    private fun DnsProviderCard() {
+        var selected by remember { mutableStateOf("") }
+        val tool = "sh /data/adb/alsayed-proxy/tool.sh"
+        val choices = mapOf("google" to "Google", "cloudflare" to "Cloudflare", "quad9" to "Quad9")
+        LaunchedEffect(installed, setupRunning) {
+            if (installed && !setupRunning) core.execute("$tool dns-read") { reply ->
+                selected = choices.keys.firstOrNull { "DNS_PROVIDER=$it" in reply.output.lines() } ?: "unknown"
+            }
+        }
+        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text(stringResource(R.string.doh_title), color = White, fontWeight = FontWeight.Bold)
+                Text(stringResource(if (selected == "unknown" || !installed) R.string.doh_update
+                    else R.string.doh_hint), color = Secondary, fontSize = 13.sp)
+                choices.forEach { (key, label) ->
+                    val enabled = installed && !connected && !busy && selected in choices && selected != key
+                    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) {
+                        busy = true
+                        core.execute("$tool dns-save $key") { reply ->
+                            busy = false
+                            if (reply.ok) selected = key else dialog = getString(R.string.doh_failed)
+                        }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = selected == key, onClick = null,
+                            enabled = enabled || selected == key, modifier = Modifier.padding(12.dp))
+                        Text(label, color = White)
+                    }
+                }
             }
         }
     }

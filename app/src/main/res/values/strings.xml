@@ -128,4 +128,8 @@
     <string name="transport_hint">DNS and health checks keep using TCP. Links only share server credentials and address, not this mode.</string>
     <string name="transport_uot">Requires a server supporting SagerNet UDP over TCP.</string>
     <string name="transport_update">Disconnect and update the core in Setup before using this mode.</string>
+    <string name="doh_title">DNS over HTTPS · Proxy</string>
+    <string name="doh_hint">Disconnect to change. Applies on next connection to the phone and proxied hotspot traffic.</string>
+    <string name="doh_update">Install or update the core to select DNS.</string>
+    <string name="doh_failed">Could not save DNS. Check root and disconnect first.</string>
 </resources>

@@ -19,10 +19,11 @@ printf '# switch test\ncase "$1" in\n switch-transport) echo "$2";;\nesac\n' > "
 sh "$T/bridge" connect "$id" | grep -qx uot
 if printf 'demo\n192.0.2.1:1080\n\nbad\n' | sh "$T/bridge" save "$id"; then exit 1; fi
 sh "$T/bridge" export-link "$id" | grep -qx END_PROFILE
-sed -n '/^apply_transport(){/,/^policy_load(){/p' "$A"/alsayed-install-*.sh | sed '$d' > "$T/functions"
+sed -n '/^dns_provider(){/,/^policy_load(){/p' "$A"/alsayed-install-*.sh | sed '$d' > "$T/functions"
 . "$T/functions"
 requirements(){ :; }
 install_engine(){ :; }
+BASE="$T"
 CFG="$T/config"
 BIN=true
 timeout(){ case "$*" in *stun*) [ "$stun" = ok ];; *) return 0;; esac; }
@@ -48,3 +49,24 @@ EOF
 then exit 1; fi
 [ ! -f "$CFG.new" ]
 echo "PASS: transport persistence, compatibility, JSON and failed UDP check"
+
+stun=ok
+transport=both
+for choice in cloudflare quad9 google; do
+ dns_save "$choice"
+ TEST_ONLY=2 change <<EOF
+8.8.8.8:1080
+EOF
+ python3 - "$CFG.new" "$choice" <<'PY'
+import sys,json
+c=json.load(open(sys.argv[1]))
+d=c['dns']['servers'][0]
+assert (d['server'],d['tls']['server_name'])==dict(google=('8.8.8.8','dns.google'),cloudflare=('1.1.1.1','cloudflare-dns.com'),quad9=('9.9.9.9','dns.quad9.net'))[sys.argv[2]]
+assert d['detour']=='proxy' and c['outbounds'][0]['server']=='8.8.8.8'
+PY
+done
+if dns_save invalid; then exit 1; fi
+touch "$BASE/active"
+if dns_save quad9; then exit 1; fi
+[ "$(cat "$BASE/dns-provider")" = google ]
+echo "PASS: DNS choices, outbound isolation and active guard"
