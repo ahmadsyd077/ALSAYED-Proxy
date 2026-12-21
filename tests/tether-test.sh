@@ -127,3 +127,32 @@ echo 'PASS: independent engines, central DNS, MAC rules, isolation and fallback'
  if grep -Eq 'ASPT_|OUTPUT' "$T/fw.calls"; then exit 1; fi
  echo 'PASS: guarded tether start, status, cleanup and phone isolation'
 )
+
+# Dashboard fallback is read-only and only emits valid, distinct tether MACs.
+mkdir -p "$T/visible"
+cat > "$T/visible/dumpsys" <<'MOCK'
+#!/bin/sh
+echo 'wlan2 - TetheredState'
+MOCK
+cat > "$T/visible/iw" <<'MOCK'
+#!/bin/sh
+echo 'Station 32:11:22:33:AA:BB (on wlan2)'
+echo 'Station ff:ff:ff:ff:ff:ff'
+MOCK
+cat > "$T/visible/ip" <<'MOCK'
+#!/bin/sh
+echo 'fe80::1 lladdr 32:11:22:33:aa:bb REACHABLE'
+echo 'fe80::2 lladdr 02:01:02:03:04:05 DELAY'
+echo 'fe80::3 lladdr 02:01:02:03:04:06 FAILED'
+MOCK
+chmod +x "$T/visible/"*
+printf '%s\n' '192.0.2.7 0x1 0x2 02:AA:BB:CC:DD:EE * wlan2' '192.0.2.8 0x1 0x2 02:BA:BB:CC:DD:EE * wlan0' > "$T/arp"
+sed "s|/system/bin:/system/xbin|$T/visible:/usr/bin:/bin|;s|/proc/net/arp|$T/arp|g" app/src/main/assets/tether-visible.sh > "$T/visible.sh"
+sh "$T/visible.sh" > "$T/observed"
+grep -Fx 'VISIBLE 32:11:22:33:AA:BB' "$T/observed"
+grep -Fx 'VISIBLE 02:01:02:03:04:05' "$T/observed"
+grep -Fx 'VISIBLE 02:AA:BB:CC:DD:EE' "$T/observed"
+[ "$(wc -l < "$T/observed")" -eq 3 ]
+echo "echo 'wlan3 - TetheredState'" >> "$T/visible/dumpsys"
+[ -z "$(sh "$T/visible.sh")" ]
+echo 'PASS: read-only client visibility, duplicates and scope'

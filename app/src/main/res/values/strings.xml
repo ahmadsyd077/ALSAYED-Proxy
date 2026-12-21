@@ -28,7 +28,7 @@
     <string name="direct">Direct</string>
     <string name="proxy">Proxy</string>
     <string name="location_unavailable">Location unavailable</string>
-    <string name="no_exit_measurement">Exit IP not tested</string>
+    <string name="no_exit_measurement">Not tested yet</string>
     <string name="profile_delete">Delete</string>
     <string name="latency_value">HTTPS test: %1$d ms</string>
     <string name="last_test">Last test: %1$s</string>
@@ -94,13 +94,13 @@
     <string name="exit_routing_unknown">Check the engine and routing rules</string>
     <string name="exit_ready">Ready to connect</string>
     <string name="exit_status_unknown">Unable to check connection</string>
-    <string name="exit_active">Proxy active</string>
+    <string name="exit_active">Active</string>
     <string name="exit_checking">Checking exit IP…</string>
     <string name="exit_retry">Exit IP unavailable · Retry</string>
     <string name="exit_verified">HTTPS test via proxy succeeded</string>
     <string name="rc_group">Connection</string>
     <string name="rc_title">Auto reconnect</string>
-    <string name="rc_desc">Monitor the active proxy in the background and retry when the network returns. Disconnect to stop retries.</string>
+    <string name="rc_desc">Retry when the network returns. Disconnect to stop retries.</string>
     <string name="rc_connecting">Connecting…</string>
     <string name="rc_checking">Verifying…</string>
     <string name="rc_online">Connected</string>
@@ -111,7 +111,7 @@
     <string name="rc_no_direct">No automatic switch to a direct connection.</string>
     <string name="notice_app">AlSayed Proxy</string>
     <string name="notice_title">Connection notifications</string>
-    <string name="notice_desc">Show the profile, exit IP, country, duration and HTTPS response time.</string>
+    <string name="notice_desc">Show profile, exit IP, location, connection time and HTTPS latency.</string>
     <string name="notice_permission">Allow notifications in Android settings</string>
     <string name="notice_minimal">Auto reconnect keeps a basic service notification.</string>
     <string name="notice_open">Open app</string>
@@ -194,7 +194,7 @@
     <string name="ro_port_busy">Port unavailable or socket check failed.</string>
     <string name="ro_table_busy">Routing table or rule priority in use.</string>
     <string name="ro_mark_busy">Mark overlaps an existing rule.</string>
-    <string name="ks_title">Kill Switch · Phone</string>
+    <string name="ks_title">Phone kill switch</string>
     <string name="ks_default">Keep protected apps blocked if the proxy fails.</string>
     <string name="ks_enabled">Direct fallback enabled after 3 failed checks. Disabled while sharing the proxy with hotspot devices.</string>
     <string name="ks_warn">Disabling protection allows a direct connection after three failed checks on a validated network. A blocked test site may trigger this. Your real IP and DNS may be exposed. This stops the proxy until you reconnect manually. Continue?</string>
@@ -253,7 +253,7 @@
     <string name="hs_legacy">Disconnect the phone proxy once to leave shared mode.</string>
     <string name="hs_missing">Missing profile · choose another</string>
     <string name="hs_failure">Could not apply hotspot routing. Check root and the core. Stop incomplete routing before retrying.</string>
-    <string name="hs_stop_first">Stop hotspot routing before updating the core or changing shared DNS, connection or TPROXY settings.</string>
+    <string name="hs_stop_first">Stop hotspot routing before updating the core or editing shared settings.</string>
     <string name="dashboard_refresh">Refresh</string>
     <string name="dashboard_info">How hotspot routing works</string>
     <string name="dashboard_status_on">Routing active</string>
@@ -264,7 +264,7 @@
     <string name="dashboard_off_tip">Android manages sharing until you start routing.</string>
     <string name="dashboard_legacy">Update the core in Settings to manage your hotspot.</string>
     <string name="dashboard_unreadable">Could not refresh. Showing the last known state.</string>
-    <string name="dashboard_devices">Connected devices</string>
+    <string name="dashboard_devices">Detected devices</string>
     <string name="dashboard_previous">Saved devices</string>
     <string name="dashboard_empty">Turn on the system hotspot and connect a device. It will appear here automatically.</string>
     <string name="dashboard_default">Default route</string>
@@ -295,4 +295,7 @@
     <string name="dashboard_title">AlSayed Proxy</string>
     <string name="dashboard_retry">Retry</string>
     <string name="dashboard_clear_search">Clear search</string>
+    <string name="profile_timing">%1$d ms</string>
+    <string name="profile_retest">Test connection again</string>
+    <string name="hs_waiting">No devices detected yet. Open a website on the connected device, then refresh.</string>
 </resources>

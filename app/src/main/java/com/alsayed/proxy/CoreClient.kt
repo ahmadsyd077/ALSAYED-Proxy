@@ -71,9 +71,15 @@ class CoreClient(private val context: Context) {
         execute(command, callback = done)
     }
 
-    fun tether(verb: String, payload: String? = null, done: (CoreReply) -> Unit) {
+    private val visibleClients by lazy {
+        context.assets.open("tether-visible.sh").bufferedReader().use { it.readText() }
+    }
+
+    fun tether(verb: String, payload: String? = null, includeStations: Boolean = false, done: (CoreReply) -> Unit) {
         require(verb in listOf("read", "start", "save", "stop"))
-        execute("sh '$base/tool.sh' hs-$verb", stdin = payload,
+        val command = "sh '$base/tool.sh' hs-$verb"
+        val query = if (verb == "read" && includeStations) "$command || exit 1\n$visibleClients" else command
+        execute(query, stdin = payload,
             seconds = if (verb == "start") 240 else 30, callback = done)
     }
 

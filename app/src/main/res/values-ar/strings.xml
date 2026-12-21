@@ -28,7 +28,7 @@
     <string name="direct">مباشر</string>
     <string name="proxy">بروكسي</string>
     <string name="location_unavailable">الموقع غير متاح</string>
-    <string name="no_exit_measurement">لم يُختبر عنوان الخروج</string>
+    <string name="no_exit_measurement">لم يُختبر بعد</string>
     <string name="profile_delete">حذف</string>
     <string name="latency_value">اختبار HTTPS: %1$d ms</string>
     <string name="last_test">آخر اختبار: %1$s</string>
@@ -94,13 +94,13 @@
     <string name="exit_routing_unknown">تحقّق من المحرك وقواعد التوجيه</string>
     <string name="exit_ready">جاهز للاتصال</string>
     <string name="exit_status_unknown">تعذّر التحقق من حالة الاتصال</string>
-    <string name="exit_active">البروكسي نشط</string>
+    <string name="exit_active">نشط</string>
     <string name="exit_checking">جارٍ فحص عنوان الخروج…</string>
     <string name="exit_retry">تعذّر معرفة عنوان الخروج · إعادة المحاولة</string>
     <string name="exit_verified">نجح اختبار HTTPS عبر البروكسي</string>
     <string name="rc_group">الاتصال</string>
     <string name="rc_title">إعادة الاتصال التلقائي</string>
-    <string name="rc_desc">مراقبة البروكسي النشط في الخلفية وإعادة المحاولة عند عودة الشبكة. فصل البروكسي يوقف المحاولات.</string>
+    <string name="rc_desc">تُستأنف المحاولة عند عودة الشبكة وتتوقف عند فصل البروكسي.</string>
     <string name="rc_connecting">جارٍ الاتصال…</string>
     <string name="rc_checking">جارٍ التحقق…</string>
     <string name="rc_online">متصل</string>
@@ -111,7 +111,7 @@
     <string name="rc_no_direct">لن يتحوّل التطبيق تلقائيًا إلى اتصال مباشر.</string>
     <string name="notice_app">AlSayed Proxy</string>
     <string name="notice_title">إشعارات الاتصال</string>
-    <string name="notice_desc">عرض البروفايل وعنوان الخروج والدولة ومدة الاتصال وزمن استجابة HTTPS.</string>
+    <string name="notice_desc">عرض البروفايل وعنوان الخروج والدولة ومدة الاتصال وزمن الاستجابة.</string>
     <string name="notice_permission">السماح بالإشعارات من إعدادات النظام</string>
     <string name="notice_minimal">يستمر إشعار الخدمة المختصر ما دامت إعادة الاتصال التلقائي مفعّلة.</string>
     <string name="notice_open">فتح التطبيق</string>
@@ -194,7 +194,7 @@
     <string name="ro_port_busy">المنفذ مشغول أو تعذّر التحقق من توفره.</string>
     <string name="ro_table_busy">جدول التوجيه أو أولوية القاعدة مستخدمة.</string>
     <string name="ro_mark_busy">علامة الجدار الناري تتداخل مع قاعدة موجودة.</string>
-    <string name="ks_title">حماية الهاتف · Kill Switch</string>
+    <string name="ks_title">حماية الهاتف عند الانقطاع</string>
     <string name="ks_default">يبقى اتصال التطبيقات المشمولة محجوبًا عند فشل البروكسي.</string>
     <string name="ks_enabled">يُسمح بالاتصال المباشر بعد فشل 3 فحوص. لا يسري ذلك عند مشاركة البروكسي مع الهوتسبوت.</string>
     <string name="ks_warn">تعطيل الحماية يسمح بالاتصال المباشر بعد فشل ثلاثة فحوص على شبكة يتحقق منها أندرويد. قد يحدث ذلك إذا حُجبت مواقع الفحص، وقد يظهر عنوان IP الحقيقي وطلبات DNS. سيتوقف البروكسي إلى أن تعيد الاتصال يدويًا. هل تريد المتابعة؟</string>
@@ -253,7 +253,7 @@
     <string name="hs_legacy">افصل بروكسي الهاتف مرة واحدة للخروج من وضع المشاركة القديم.</string>
     <string name="hs_missing">بروفايل غير متوفر · اختر بديلًا</string>
     <string name="hs_failure">تعذّر تطبيق توجيه نقطة البث. تحقق من الروت والمحرك وأوقف التوجيه غير المكتمل قبل المحاولة مجددًا.</string>
-    <string name="hs_stop_first">أوقف توجيه نقطة البث قبل تحديث المحرك أو تغيير إعدادات DNS والاتصال والتوجيه المتقدمة المشتركة.</string>
+    <string name="hs_stop_first">أوقف توجيه نقطة البث قبل تحديث المحرك أو تعديل إعدادات الشبكة المشتركة.</string>
     <string name="dashboard_refresh">تحديث</string>
     <string name="dashboard_info">كيف يعمل توجيه نقطة البث؟</string>
     <string name="dashboard_status_on">التوجيه يعمل</string>
@@ -264,7 +264,7 @@
     <string name="dashboard_off_tip">يدير أندرويد المشاركة حتى تشغّل التوجيه.</string>
     <string name="dashboard_legacy">حدّث المحرك من الإعدادات لإدارة نقطة البث.</string>
     <string name="dashboard_unreadable">تعذّر التحديث. تظهر آخر حالة معروفة.</string>
-    <string name="dashboard_devices">الأجهزة المتصلة</string>
+    <string name="dashboard_devices">الأجهزة المكتشفة</string>
     <string name="dashboard_previous">الأجهزة المحفوظة</string>
     <string name="dashboard_empty">شغّل نقطة البث من الهاتف ووصّل جهازًا ليظهر هنا تلقائيًا.</string>
     <string name="dashboard_default">المسار الافتراضي</string>
@@ -295,4 +295,7 @@
     <string name="dashboard_title">AlSayed Proxy</string>
     <string name="dashboard_retry">إعادة المحاولة</string>
     <string name="dashboard_clear_search">مسح البحث</string>
+    <string name="profile_timing">%1$d مللي ثانية</string>
+    <string name="profile_retest">إعادة اختبار الاتصال</string>
+    <string name="hs_waiting">لم يُكتشف جهاز بعد. افتح موقعًا على الجهاز المتصل ثم اضغط تحديث.</string>
 </resources>

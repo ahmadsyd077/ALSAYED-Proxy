@@ -46,6 +46,14 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -444,10 +452,11 @@ class StudioActivity : ComponentActivity() {
         if (hsLoading || isDestroyed) return
         hsLoading = true
         val revision = hsRevision
-        core.tether("read") { result ->
+        val forHotspot = tab == 1
+        core.tether("read", includeStations = forHotspot) { result ->
             hsLoading = false
             if (isDestroyed) return@tether
-            if (revision != hsRevision) {
+            if (revision != hsRevision || (!forHotspot && tab == 1)) {
                 if (!busy) readHotspot()
                 return@tether
             }
@@ -489,8 +498,16 @@ class StudioActivity : ComponentActivity() {
                 val old = hsBytes[mac]
                 val valid = old != null && elapsed in 500L..15000L && up >= old.first && down >= old.second
                 clients[mac] = DeviceTraffic(up, down,
-                    if (valid && old != null) (up-old.first)*1000/elapsed else null,
-                    if (valid && old != null) (down-old.second)*1000/elapsed else null)
+                    if (valid) (up-old.first)*1000/elapsed else null,
+                    if (valid) (down-old.second)*1000/elapsed else null)
+            }
+            // Station observations have no traffic counters. Never replace metered clients.
+            if (hotspotState == "on" || hotspotState == "off") {
+                val observed = Regex("VISIBLE ((?:[0-9A-F]{2}:){5}[0-9A-F]{2})")
+                for (line in lines) {
+                    val mac = observed.matchEntire(line)?.groupValues?.get(1) ?: continue
+                    if (mac !in clients) clients[mac] = null
+                }
             }
             hsBytes = counts
             hsTime = now
@@ -787,7 +804,8 @@ class StudioActivity : ComponentActivity() {
                         .padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.device_proxy), color = White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, modifier = Modifier.weight(1f))
-                            Surface(color = Layer2, shape = RoundedCornerShape(30.dp)) {
+                            Surface(color = tint.copy(alpha = .11f), shape = RoundedCornerShape(30.dp),
+                                modifier = Modifier.widthIn(max = 158.dp)) {
                                 Text(stringResource(when {
                                     recovery == Recovery.CONNECTING -> recovery.label
                                     connected && recovery != Recovery.OFF && recovery != Recovery.UNAVAILABLE -> recovery.label
@@ -795,14 +813,15 @@ class StudioActivity : ComponentActivity() {
                                     checkingExit -> R.string.testing
                                     connected -> R.string.active_unverified
                                     else -> R.string.inactive
-                                }), color = tint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
+                                }), color = tint, fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
                             }
                         }
                         Spacer(Modifier.height(12.dp))
                         val signal by animateColorAsState(if (connected) tint else Blue, label = "Connection")
-                        Box(Modifier.size(154.dp).background(signal.copy(alpha = .07f), CircleShape)
+                        Box(Modifier.size(134.dp).background(signal.copy(alpha = .07f), CircleShape)
                             .border(1.dp, signal.copy(alpha = .15f), CircleShape)
-                            .padding(10.dp).clip(CircleShape).background(Layer)
+                            .padding(8.dp).clip(CircleShape).background(Layer)
                             .border(2.dp, signal.copy(alpha = .8f), CircleShape)
                             .clickable(enabled = installed && !busy) {
                                 ask(getString(if (connected) R.string.confirm_stop else R.string.confirm_start)) {
@@ -811,7 +830,7 @@ class StudioActivity : ComponentActivity() {
                             }, contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (busy) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 3.dp)
-                                else Icon(Icons.Rounded.PowerSettingsNew, null, tint = if (connected) tint else Blue, modifier = Modifier.size(45.dp))
+                                else Icon(Icons.Rounded.PowerSettingsNew, null, tint = if (connected) tint else Blue, modifier = Modifier.size(38.dp))
                                 Spacer(Modifier.height(6.dp))
                                 Text(stringResource(if (connected) R.string.disconnect else R.string.connect), color = White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             }
@@ -821,9 +840,13 @@ class StudioActivity : ComponentActivity() {
                             interrupted && connected -> Text(stringResource(if (allowDirect) R.string.ks_enabled else R.string.rc_no_direct),
                                 color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
                             sample != null -> {
-                                if (owner != null) Text(owner.name, color = White, fontWeight = FontWeight.SemiBold)
-                                else ExitDetails(sample)
-                                Text(stringResource(R.string.exit_verified), color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
+                                if (owner != null) {
+                                    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+                                    Text(owner.name, color = White, fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(sample.location(locale) ?: stringResource(R.string.exit_verified),
+                                        color = Secondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                                } else ExitDetails(sample)
                             }
                             checkingExit -> Text(stringResource(R.string.exit_checking), color = Secondary)
                             exitFailed -> TextButton(onClick = { refresh() }, enabled = !busy) {
@@ -934,23 +957,28 @@ class StudioActivity : ComponentActivity() {
     @Composable
     private fun ExitDetails(sample: ExitSample) {
         val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-        Text(sample.exitIp, color = White, fontSize = 14.sp,
-            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr))
-        Text(sample.location(locale) ?: stringResource(R.string.location_unavailable),
-            color = Secondary, fontSize = 13.sp)
-        val tone = when {
-            sample.latencyMs < 250 -> Blue
-            sample.latencyMs < 800 -> Amber
-            else -> Coral
+        val timing = stringResource(R.string.profile_timing, sample.latencyMs)
+        val time = DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(Date(sample.measuredAt))
+        Row(Modifier.fillMaxWidth().background(Midnight.copy(alpha = .60f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 13.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1.2f).padding(end = 6.dp)) {
+                Text(sample.exitIp, color = White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr))
+                Text(sample.location(locale) ?: stringResource(R.string.location_unavailable),
+                    color = Secondary, fontSize = 12.sp, lineHeight = 18.sp)
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                Text(timing, color = if (sample.latencyMs >= 800) Amber else Blue,
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+                Text(stringResource(R.string.last_test, time), color = Secondary, fontSize = 12.sp,
+                    lineHeight = 18.sp, textAlign = TextAlign.End)
+            }
         }
-        Text(stringResource(R.string.latency_value, sample.latencyMs), color = tone, fontSize = 13.sp)
-        Text(stringResource(R.string.last_test, DateFormat.getTimeInstance(DateFormat.MEDIUM, locale)
-            .format(Date(sample.measuredAt))), color = Secondary, fontSize = 11.sp)
     }
 
     @Composable
     private fun ProfileCard(item: ProxyEntry) {
-        val live = exitSample?.takeIf { it.profileId == item.id }
+        val live = exitSample?.takeIf { connected && it.profileId == item.id }
         val measured = live ?: measurements[item.id]
         var menu by remember { mutableStateOf(false) }
         Card(Modifier.fillMaxWidth().animateContentSize(),
@@ -961,7 +989,7 @@ class StudioActivity : ComponentActivity() {
                 Row(verticalAlignment = Alignment.Top) {
                     Box(Modifier.size(44.dp).clip(RoundedCornerShape(15.dp))
                         .background(Layer2), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Dns, null, tint = Blue, modifier = Modifier.size(25.dp))
+                        Icon(Icons.Rounded.Dns, null, tint = Blue, modifier = Modifier.size(23.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -969,9 +997,13 @@ class StudioActivity : ComponentActivity() {
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(4.dp))
                         if (item.transport != "both") Text(modeLabel(item.transport), color = Secondary, fontSize = 12.sp)
-                        if (live != null) Text(stringResource(R.string.exit_active), color = Blue, fontSize = 12.sp)
                         when {
-                            measured != null -> ExitDetails(measured)
+                            live != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.CheckCircle, null, Modifier.size(15.dp), tint = Blue)
+                                Spacer(Modifier.width(5.dp))
+                                Text(stringResource(R.string.exit_active), color = Blue, fontSize = 12.sp)
+                            }
+                            measured != null -> Text(stringResource(R.string.exit_verified), color = Secondary, fontSize = 12.sp)
                             manualChecks[item.id] == true -> Text(stringResource(R.string.testing), color = Secondary)
                             manualChecks[item.id] == false -> Text(stringResource(R.string.test_failed), color = Coral)
                             else -> Text(stringResource(R.string.no_exit_measurement), color = Secondary, fontSize = 12.sp)
@@ -999,19 +1031,23 @@ class StudioActivity : ComponentActivity() {
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                if (measured != null) {
+                    Spacer(Modifier.height(10.dp))
+                    ExitDetails(measured)
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(
                         onClick = { if (live != null) refresh() else actionProfile("test", item) },
                         enabled = !busy && !checkingExit, modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
-                    ) { Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(R.string.profile_test)) }
-                    Button(
+                    ) { Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(if (live != null) R.string.profile_retest else R.string.profile_test)) }
+                    if (live == null) Button(
                         onClick = { ask(getString(R.string.dashboard_use, item.name)) {
                             actionProfile("connect", item)
                         } },
-                        enabled = !busy, modifier = Modifier.weight(1.2f),
+                        enabled = !busy && !(connected && checkingExit && preferredId == item.id), modifier = Modifier.weight(1.2f),
                         shape = RoundedCornerShape(14.dp)
                     ) { Icon(Icons.Rounded.PowerSettingsNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(R.string.connect)) }
                 }
@@ -1021,16 +1057,23 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun SettingsScreen() {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp).padding(top = 6.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ActionCard(stringResource(R.string.nav_routing), stringResource(R.string.dashboard_routing), Icons.Rounded.Apps) {
                 if (!busy) startActivity(Intent(this@StudioActivity, RoutingActivity::class.java))
             }
-            Text(stringResource(R.string.group_engine), color = Blue, fontWeight = FontWeight.SemiBold)
             ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
                 ask(getString(R.string.setup_confirm)) { beginSetup() }
             }
-            if (hotspotState in listOf("on","changed","repair")) Text(stringResource(R.string.hs_stop_first), color = Amber)
+            if (hotspotState in listOf("on","changed","repair")) {
+                Row(Modifier.fillMaxWidth().background(Amber.copy(alpha = .08f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Info, null, Modifier.size(19.dp), tint = Amber)
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.hs_stop_first), color = Amber, fontSize = 13.sp, lineHeight = 19.sp)
+                }
+            }
             Text(stringResource(R.string.settings_network), color = Blue, fontWeight = FontWeight.SemiBold)
             NetworkOptionsCard()
             LanBypassCard()
@@ -1040,11 +1083,14 @@ class StudioActivity : ComponentActivity() {
             DnsPolicyCard()
             Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.ks_title), Modifier.weight(1f), color = White,
-                            fontWeight = FontWeight.Bold)
-                        Switch(checked = !allowDirect, enabled = !busy, onCheckedChange = { protect ->
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.ks_title), color = White, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(if (allowDirect) R.string.ks_enabled else R.string.ks_default),
+                            color = if (allowDirect) Coral else Secondary, fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                    val label = stringResource(R.string.ks_title)
+                    Switch(checked = !allowDirect, enabled = !busy, onCheckedChange = { protect ->
                             if (protect) {
                                 allowDirect = false
                                 ReconnectService.setDirectAllowed(this@StudioActivity, false, connected)
@@ -1052,17 +1098,14 @@ class StudioActivity : ComponentActivity() {
                                 allowDirect = true
                                 ReconnectService.setDirectAllowed(this@StudioActivity, true, connected)
                             }
-                        })
-                    }
-                    Text(stringResource(if (allowDirect) R.string.ks_enabled else R.string.ks_default),
-                        color = if (allowDirect) Coral else Secondary, fontSize = 13.sp)
+                    }, modifier = Modifier.semantics { contentDescription = label })
                 }
             }
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(stringResource(R.string.rc_title), fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(R.string.rc_desc), color = Secondary, fontSize = 13.sp)
+                        Text(stringResource(R.string.rc_desc), color = Secondary, fontSize = 13.sp, lineHeight = 19.sp)
                         if (autoReconnect && ReconnectService.state != Recovery.OFF) {
                             Text(stringResource(ReconnectService.state.label), color = if (ReconnectService.state == Recovery.ONLINE) Blue else Secondary, fontSize = 13.sp)
                         }
@@ -1078,7 +1121,7 @@ class StudioActivity : ComponentActivity() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(title, fontWeight = FontWeight.SemiBold)
-                            Text(stringResource(R.string.notice_desc), color = Secondary, fontSize = 13.sp)
+                            Text(stringResource(R.string.notice_desc), color = Secondary, fontSize = 13.sp, lineHeight = 19.sp)
                         }
                         Switch(checked = showDetails, enabled = !busy, onCheckedChange = { configureNotice(it) },
                             modifier = Modifier.semantics { contentDescription = title })
@@ -1123,14 +1166,14 @@ class StudioActivity : ComponentActivity() {
                 }
             }
             Text(stringResource(R.string.group_web), color = Blue, fontWeight = FontWeight.SemiBold)
-            ActionCard(stringResource(R.string.web_open), stringResource(R.string.web_desc), Icons.Rounded.Dns) { openWebPanel() }
-            Text("http://127.0.0.1:8787/", color = Secondary, fontSize = 12.sp,
-                style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr))
-            OutlinedButton(onClick = { revealWebUrl() }, enabled = installed && !busy, modifier = Modifier.fillMaxWidth()) {
+            ActionCard(stringResource(R.string.web_open), "http://127.0.0.1:8787/", Icons.Rounded.Language) { openWebPanel() }
+            TextButton(onClick = { revealWebUrl() }, enabled = installed && !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Icon(Icons.Rounded.Link, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.web_reveal))
             }
             Text(stringResource(R.string.group_support), color = Blue, fontWeight = FontWeight.SemiBold)
-            ActionCard(stringResource(R.string.audit_card), stringResource(R.string.audit_desc), Icons.Rounded.Speed) {
+            ActionCard(stringResource(R.string.audit_card), stringResource(R.string.audit_desc), Icons.Rounded.HealthAndSafety) {
                 if (!busy) startActivity(Intent(this@StudioActivity, NetworkAuditActivity::class.java))
             }
             ActionCard(stringResource(R.string.diagnostics), stringResource(R.string.diagnostics_desc), Icons.Rounded.Speed) {
@@ -1174,15 +1217,25 @@ class StudioActivity : ComponentActivity() {
                 read(reply)
             }
         }
-        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 16.dp),
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Layer)) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(title), Modifier.weight(1f), color = White, fontWeight = FontWeight.Bold)
+                    val icon = when (title) {
+                        R.string.net_options -> Icons.Rounded.Tune
+                        R.string.lan_title -> Icons.Rounded.Lan
+                        R.string.ro_title -> Icons.AutoMirrored.Rounded.AltRoute
+                        R.string.doh_title -> Icons.Rounded.Public
+                        else -> Icons.Rounded.Hub
+                    }
+                    Icon(icon, null, tint = if (expanded) Blue else Secondary, modifier = Modifier.size(21.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(stringResource(title), Modifier.weight(1f), color = White, fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp)
                     Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Secondary)
                 }
                 if (expanded) {
-                    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         when {
                             setupRunning -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -1467,7 +1520,8 @@ class StudioActivity : ComponentActivity() {
     private fun SettingsChoice(options: Map<String, String>, value: String, enabled: Boolean, select: (String) -> Unit) {
         var expanded by remember { mutableStateOf(false) }
         Box {
-            OutlinedButton(enabled = enabled, onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(enabled = enabled, onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                 Text(options.getValue(value), Modifier.weight(1f))
                 Icon(Icons.Rounded.ExpandMore, null)
             }

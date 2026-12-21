@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,11 +86,10 @@ private fun HotspotSummary(state: String, degraded: Boolean) {
             }
             drawCircle(accent.copy(alpha = .13f), 30.dp.toPx(), center)
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 128.dp).padding(start = 20.dp, end = 33.dp, top = 20.dp, bottom = 20.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 104.dp).padding(start = 18.dp, end = 33.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(8.dp).background(accent, CircleShape))
-                Text(stringResource(title), color = Color.White, fontSize = 21.sp,
+                Text(stringResource(title), color = if (attention) accent else Color.White, fontSize = 21.sp,
                     lineHeight = 27.sp, fontWeight = FontWeight.Bold)
                 if (tip != null) Text(stringResource(tip), color = Color(0xFFD4EBE7),
                     fontSize = 13.sp, lineHeight = 19.sp)
@@ -104,7 +104,7 @@ private fun RouteIcon(route: String) {
     when (route) {
         "block" -> NetworkBadge(Icons.Rounded.Block, colors.error)
         "direct" -> NetworkBadge(Icons.Rounded.Public)
-        "inherit" -> NetworkBadge(Icons.Rounded.AltRoute)
+        "inherit" -> NetworkBadge(Icons.AutoMirrored.Rounded.AltRoute)
         else -> NetworkBadge(Icons.Rounded.Dns)
     }
 }
@@ -255,7 +255,8 @@ internal fun HotspotDashboard(
                 }
                 item("clients") {
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.dashboard_devices), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(stringResource(R.string.dashboard_devices), fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                            modifier = Modifier.weight(1f, fill = false))
                         Spacer(Modifier.width(9.dp))
                         Surface(shape = CircleShape, color = cs.primaryContainer) {
                             Text(current.size.toString(), Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
@@ -268,7 +269,7 @@ internal fun HotspotDashboard(
                         border = BorderStroke(1.dp, cs.outlineVariant)) {
                         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                             NetworkBadge(Icons.Rounded.Devices)
-                            Text(stringResource(R.string.dashboard_empty), Modifier.weight(1f).padding(start = 14.dp),
+                            Text(stringResource(if (managed) R.string.hs_waiting else R.string.dashboard_empty), Modifier.weight(1f).padding(start = 14.dp),
                                 color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -306,7 +307,8 @@ internal fun HotspotDashboard(
                     if (managed) {
                         OutlinedButton(onClick = { onAction("stop") }, enabled = !busy,
                             modifier = Modifier.weight(1f).heightIn(min = 50.dp), shape = buttonShape,
-                            contentPadding = PaddingValues(10.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.error)) {
+                            contentPadding = PaddingValues(10.dp), border = BorderStroke(1.dp, cs.error.copy(alpha = .32f)),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = cs.error.copy(alpha = .06f), contentColor = cs.error)) {
                             Text(stringResource(R.string.dashboard_stop))
                         }
                     } else if (pending) {
