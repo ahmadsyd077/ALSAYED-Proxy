@@ -116,6 +116,7 @@ class StudioActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var connected by mutableStateOf(false)
     private var installed by mutableStateOf(false)
+    private var allowDirect by mutableStateOf(false)
     private var autoReconnect by mutableStateOf(false)
     private var showDetails by mutableStateOf(false)
     private var canNotify by mutableStateOf(false)
@@ -177,6 +178,7 @@ class StudioActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         core = CoreClient(this)
+        allowDirect = ReconnectService.directAllowed(this)
         autoReconnect = ReconnectService.enabled(this)
         showDetails = ReconnectService.wantsDetails(this)
         canNotify = ReconnectService.canNotify(this)
@@ -598,7 +600,7 @@ class StudioActivity : ComponentActivity() {
             if (seenStop != stopVersion && watchingHome) refresh()
             seenStop = stopVersion
         }
-        val recovery = if (autoReconnect || (showDetails && canNotify)) ReconnectService.state else Recovery.OFF
+        val recovery = if (allowDirect || autoReconnect || (showDetails && canNotify)) ReconnectService.state else Recovery.OFF
         val interrupted = recovery == Recovery.FAILED || recovery == Recovery.WAITING || recovery == Recovery.RETRYING
         var needsRefresh by remember { mutableStateOf(false) }
         LaunchedEffect(recovery) {
@@ -657,7 +659,7 @@ class StudioActivity : ComponentActivity() {
                         }
                         Spacer(Modifier.height(12.dp))
                         when {
-                            interrupted && connected -> Text(stringResource(R.string.rc_no_direct),
+                            interrupted && connected -> Text(stringResource(if (allowDirect) R.string.ks_enabled else R.string.rc_no_direct),
                                 color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
                             sample != null -> {
                                 if (owner != null) Text(owner.name, color = White, fontWeight = FontWeight.SemiBold)
@@ -855,6 +857,25 @@ class StudioActivity : ComponentActivity() {
             DnsProviderCard()
             DnsPolicyCard()
             Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
+            Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.ks_title), Modifier.weight(1f), color = White,
+                            fontWeight = FontWeight.Bold)
+                        Switch(checked = !allowDirect, enabled = !busy, onCheckedChange = { protect ->
+                            if (protect) {
+                                allowDirect = false
+                                ReconnectService.setDirectAllowed(this@StudioActivity, false, connected)
+                            } else ask(getString(R.string.ks_warn)) {
+                                allowDirect = true
+                                ReconnectService.setDirectAllowed(this@StudioActivity, true, connected)
+                            }
+                        })
+                    }
+                    Text(stringResource(if (allowDirect) R.string.ks_enabled else R.string.ks_default),
+                        color = if (allowDirect) Coral else Secondary, fontSize = 13.sp)
+                }
+            }
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {

@@ -43,7 +43,12 @@ class ReconnectService : Service() {
                 manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
         }
         private fun detailed(c: Context) = wantsDetails(c) && canNotify(c)
-        fun monitoring(c: Context) = enabled(c) || detailed(c)
+        fun directAllowed(c: Context) = prefs(c).getBoolean("direct-on-failure", false)
+        fun setDirectAllowed(c: Context, enable: Boolean, active: Boolean) {
+            prefs(c).edit().putBoolean("direct-on-failure", enable).apply()
+            reconcile(c, active)
+        }
+        fun monitoring(c: Context) = enabled(c) || detailed(c) || directAllowed(c)
         private fun allowed(c: Context) = monitoring(c) && !prefs(c).getBoolean(PAUSED, false)
         internal var deviceStopped by mutableStateOf(0)
             private set
@@ -254,8 +259,13 @@ class ReconnectService : Service() {
         } else ""
         running = true
         val request = token
-        val command = "sh -s -- $mode '${permit(this).absolutePath}' $request$extra"
-        core.execute(command, stdin = script, seconds = if (details) 55 else 35) { reply ->
+        val activeNetwork = current
+        val eligible = directAllowed(this) && subscribed && activeNetwork != null &&
+            activeNetwork == network?.activeNetwork && network?.getNetworkCapabilities(activeNetwork)
+                ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val args = if (eligible) extra.ifEmpty { " '' ''" } + " " + policy.fallbackArgument() else extra
+        val command = "sh -s -- $mode '${permit(this).absolutePath}' $request$args"
+        core.execute(command, stdin = script, seconds = if (details && eligible) 75 else if (details) 55 else 35) { reply ->
             running = false
             if (instance !== this || token.isEmpty() || stopping) return@execute
             if (!allowed(this)) { cancel(); stopSelf(); return@execute }
@@ -265,7 +275,18 @@ class ReconnectService : Service() {
             }
             val outcome = if (reply.ok) reply.output.lineSequence()
                 .singleOrNull { it.startsWith("RECOVERY=") }?.substringAfter('=') else null
-            val delay = policy.accept(outcome ?: "RETRY", Math.random(), auto)
+            if (outcome == "DIRECT") {
+                manualStop(this)
+                deviceStopped++
+                android.widget.Toast.makeText(this, R.string.ks_switched, android.widget.Toast.LENGTH_LONG).show()
+                return@execute
+            }
+            val failure = if (eligible && (outcome == "DEAD" || outcome == "RETRY"))
+                Regex("(?m)^FAILED_SESSION=([0-9]{1,10}:[0-9]{1,18})$")
+                    .find(reply.output)?.groupValues?.get(1) else null
+            policy.recordFailure(failure)
+            val normalDelay = policy.accept(outcome ?: "RETRY", Math.random(), auto)
+            val delay = if (failure != null) 10_000L else normalDelay
             if (delay < 0) {
                 if (outcome == "OFF") deviceStopped++
                 state = State.OFF

@@ -4,6 +4,19 @@ public class ReconnectPolicyTest {
     public static void main(String[] args) {
         ReconnectPolicy p = new ReconnectPolicy();
         assert p.mode() == null;
+        p.recordFailure("1:2");
+        assert p.fallbackArgument().equals("observe");
+        p.recordFailure("2:3");
+        assert p.fallbackArgument().equals("observe");
+        p.recordFailure("2:3");
+        assert p.fallbackArgument().equals("2:3");
+        p.recordFailure(null);
+        assert p.fallbackArgument().equals("observe");
+        p.recordFailure("3:0");
+        p.recordFailure("3:0");
+        p.reset(false);
+        assert p.fallbackArgument().equals("observe");
+        p.accept("OFF", 0.5);
         assert p.accept("DEAD", 0.5) == -1;
         p.reset(false);
         assert p.mode().equals("offline");

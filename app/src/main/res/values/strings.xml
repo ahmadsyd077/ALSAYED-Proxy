@@ -196,4 +196,9 @@
     <string name="ro_port_busy">Port unavailable or socket check failed.</string>
     <string name="ro_table_busy">Routing table or rule priority in use.</string>
     <string name="ro_mark_busy">Mark overlaps an existing rule.</string>
+    <string name="ks_title">Kill Switch · Phone</string>
+    <string name="ks_default">Keep protected apps blocked if the proxy fails.</string>
+    <string name="ks_enabled">Direct fallback enabled after 3 failed checks. Disabled while sharing the proxy with hotspot devices.</string>
+    <string name="ks_warn">Disabling protection allows a direct connection after three failed checks on a validated network. A blocked test site may trigger this. Your real IP and DNS may be exposed. This stops the proxy until you reconnect manually. Continue?</string>
+    <string name="ks_switched">Proxy stopped after repeated failures. Direct access is now allowed.</string>
 </resources>

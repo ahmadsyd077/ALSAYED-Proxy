@@ -6,11 +6,23 @@ final class ReconnectPolicy {
     private static final int[] BACKOFF = {2, 5, 10, 20, 40, 60};
     private int failures;
     private boolean dead;
+    private String failedSession;
+    private int consecutive;
+
+    void recordFailure(String key) {
+        consecutive = key == null ? 0 : key.equals(failedSession) ? consecutive + 1 : 1;
+        failedSession = key;
+    }
+
+    String fallbackArgument() {
+        return consecutive >= 2 ? failedSession : "observe";
+    }
     private State state = State.OFF;
 
     State state() { return state; }
 
     void reset(boolean network) {
+        recordFailure(null);
         failures = 0;
         dead = false;
         state = network ? State.CHECKING : State.WAITING;

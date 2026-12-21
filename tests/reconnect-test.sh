@@ -167,8 +167,37 @@ echo changed > "$T/permit"
 press "$p:1220" CANCELLED
 [ ! -e "$T/actions" ]
 echo fixture-token > "$T/permit"
+fallback() {
+ sh -s -- observe "$T/permit" fixture-token '' '' "$1" < "$T/check" > "$T/reply"
+ grep -Fxq "RECOVERY=$2" "$T/reply"
+}
+fallback "$p:1220" OK
+touch "$T/outage"
+fallback observe RETRY
+grep -Fxq "FAILED_SESSION=$p:1220" "$T/reply"
+fallback "$p:1200" RETRY
+touch "$T/tethered"
+fallback "$p:1220" RETRY
+rm "$T/tethered"
+touch "$T/no-guard"
+fallback "$p:1220" UNSAFE
+rm "$T/no-guard"
+( flock -n 8; fallback "$p:1220" BUSY ) 8>>"$T/operation.lock"
+[ ! -e "$T/actions" ]
+fallback "$p:1220" DIRECT
+[ ! -f "$T/active" ] && [ "$(cat "$T/actions")" = stop ] || exit 1
+rm "$T/actions" "$T/outage"
+touch "$T/active"
 press "$p:1220" STOPPED
 press "$p:1220" OFF
 [ "$(cat "$T/actions")" = stop ]
 [ ! -e "$T/mutation" ]
+rm "$T/actions"
+touch "$T/active"
+echo 98 > "$T/pid"
+fallback observe DEAD
+grep -Fxq 'FAILED_SESSION=98:0' "$T/reply"
+fallback '98:0' DIRECT
+[ ! -f "$T/active" ] && [ "$(cat "$T/actions")" = stop ] || exit 1
+echo 'PASS: explicit fallback, dead engine and upstream outage'
 echo 'PASS: observer, shared hotspot guard, stale action, lock, revoked token and single disconnect'

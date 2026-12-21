@@ -139,16 +139,47 @@ recover_dead() {
 probe() {
  timeout 10 "$BIN" -c "$CFG" -o proxy tools fetch "$1" >/dev/null 2>&1
 }
+# Only release after a fresh failure matching the two prior checks.
+fallback=${6:-}
+failed_probe() {
+ original=$1
+ [ -n "$fallback" ] && [ -n "$failure_key" ] || result "$original"
+ session
+ phone_only || result "$original"
+ [ "$(cat "$B/pid")" = "$p" ] || result BUSY
+ printf 'FAILED_SESSION=%s\n' "$failure_key"
+ [ "$fallback" = "$failure_key" ] || result "$original"
+ exec 9>>"$B/operation.lock"
+ "$BB" flock -n 9 || result BUSY
+ session
+ phone_only && routing_ok || result UNSAFE
+ [ "$(cat "$B/pid")" = "$p" ] || result BUSY
+ if [ "$original" = DEAD ]; then
+  [ ! -d "/proc/$p" ] && [ "$failure_key" = "$p:0" ] || result STALE
+  for other in $(pidof sing-box 2>/dev/null); do
+   [ "$(readlink "/proc/$other/exe")" != "$BIN" ] || result UNSAFE
+  done
+ else
+  listening && [ "$(session_key)" = "$failure_key" ] || result STALE
+ fi
+ session
+ ASPT_LOCKED=1 sh "$B/tool.sh" stop </dev/null >/dev/null 2>&1 || result UNSAFE
+ [ ! -f "$B/active" ] || result UNSAFE
+ result DIRECT
+}
 check_session() {
  read_pid
  routing_ok || result UNSAFE
  "$BIN" check -c "$CFG" >/dev/null 2>&1 || result UNSAFE
  if [ ! -d "/proc/$p" ]; then
-  [ "$mode" = recover ] || result DEAD
+  failure_key="$p:0"
+  if [ "$mode" != recover ] || [ "$fallback" = "$failure_key" ]; then failed_probe DEAD; fi
   recover_dead
  fi
  listening || result UNSAFE
  session
+ failure_key=
+ if [ -n "$fallback" ]; then failure_key=$(session_key) || result UNSAFE; fi
  details=
  if [ -n "$bridge" ]; then
   key=$(session_key) || result UNSAFE
@@ -159,12 +190,14 @@ check_session() {
   if ! details=$(sh "$bridge" active-test "$preferred"); then
    details=
    session
-   probe https://www.google.com/generate_204 || result RETRY
+   if ! probe https://www.google.com/generate_204; then
+    [ -n "$fallback" ] && probe https://1.1.1.1/cdn-cgi/trace || failed_probe RETRY
+   fi
   fi
   [ "$(session_key)" = "$key" ] || result BUSY
  elif ! probe https://1.1.1.1/cdn-cgi/trace; then
   session
-  probe https://www.google.com/generate_204 || result RETRY
+  probe https://www.google.com/generate_204 || failed_probe RETRY
  fi
  session
  [ "$(cat "$B/pid")" = "$p" ] && listening && routing_ok || result RETRY
