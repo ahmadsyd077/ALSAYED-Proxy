@@ -1,99 +1,21 @@
-name: Build ALSAYED APK
-
+name: Android 15 audit of APK from build 90
 on:
   push:
-    branches: [main, "upgrade/**"]
-  workflow_dispatch:
-
+    branches: ["upgrade/audit-064-509781b"]
 permissions:
+  actions: read
   contents: read
-
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 14
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Install Android SDK 35
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - name: Verify bundled core installer
-        run: |
-          echo "d743351b840b2fc487f8e3d74ce5678ed42aae26443039f5f063b43e6a7c5da3  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
-      - name: Validate core installer shell
-        run: sh -n app/src/main/assets/alsayed-install-v4.2.3-arm64.sh
-      - name: Validate profile bridge shell
-        run: |
-          sh -n app/src/main/assets/profile-bridge.sh
-      - name: Exit IP and session isolation tests
-        run: sh tests/exit-probe-test.sh
-      - name: P0 diagnostic fixture tests
-        run: sh tests/p0-audit-test.sh
-      - name: Opt-in reconnect policy and root fixtures
-        run: |
-          sh -n app/src/main/assets/reconnect.sh
-          sh tests/reconnect-test.sh
-          mkdir -p "$RUNNER_TEMP/rc-test"
-          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/ReconnectPolicy.java tests/ReconnectPolicyTest.java
-          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.ReconnectPolicyTest
-      - name: Routing conflict tests
-        run: sh tests/routing-options-test.sh
-      - name: Local network bypass tests
-        run: sh tests/lan-test.sh
-      - name: Profile transport tests
-        run: sh tests/transport-test.sh
-      - name: SOCKS5 link tests
-        run: |
-          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/ProfileLink.java tests/ProfileLinkTest.java
-          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.ProfileLinkTest
-      - name: App routing tests
-        run: |
-          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/RoutingList.java tests/RoutingListTest.java
-          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.RoutingListTest
-      - name: Verify VPN and injection routing
-        run: |
-          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/{RoutingList,PhoneRouting}.java tests/PhoneRoutingTest.java
-          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.PhoneRoutingTest
-      - name: Independent tether policy and DNS tests
-        run: sh tests/tether-test.sh
-      - name: Hotspot association, disconnection and saved devices
-        run: |
-          sh -n app/src/main/assets/hotspot-read.sh
-          sh tests/hotspot-presence-test.sh
-      - name: Shared profiles and selection migration
-        run: |
-          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/{ProfileLink,ProfileMerge}.java tests/ProfileMergeTest.java
-          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.ProfileMergeTest
-          sh tests/profile-sync-test.sh
-      - name: VPN configuration tests
-        run: |
-          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/{ProfileLink,TunnelConfig}.java tests/TunnelConfigTest.java
-          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.TunnelConfigTest
-      - name: Fetch pinned embedded tunnel source
-        uses: actions/checkout@v4
-        with:
-          repository: heiher/hev-socks5-tunnel
-          ref: 5733d18037359e790dce01ea867a4ae8cabde113
-          path: .vpn-build/jni
-          submodules: recursive
-          persist-credentials: false
-      - name: Build Android tunnel library
-        run: bash scripts/build-vpn-android.sh
-      - name: Build APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
-      - name: Verify tunnel packaging
-        run: |
-          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -E '^lib/[^/]+/libhev-socks5-tunnel[.]so$' > "$RUNNER_TEMP/vpn-abis"
-          test "$(wc -l < "$RUNNER_TEMP/vpn-abis")" = 4
+          run-id: 50888709676
+          github-token: ${{ github.token }}
+          name: ALSAYED-Proxy-debug-APK
+          path: app/build/outputs/apk/debug/
 
       - name: Android 15 emulator smoke test on disposable Actions runner
         timeout-minutes: 10
@@ -102,10 +24,16 @@ jobs:
           test -e /dev/kvm
           sudo chown "$(id -u)" /dev/kvm
           sdkmanager "emulator" "system-images;android-35;default;x86_64" >/dev/null
-          echo no | avdmanager create avd -n audit -k "system-images;android-35;default;x86_64" --force
-          emulator -avd audit -no-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/avd.log" 2>&1 &
+          export ANDROID_AVD_HOME="$HOME/.android/avd" ANDROID_USER_HOME="$HOME/.android"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n audit --path "$ANDROID_AVD_HOME/audit.avd" -k "system-images;android-35;default;x86_64" --force --device pixel_5
+          test -f "$ANDROID_AVD_HOME/audit.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/audit.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/audit.ini"
+          emulator -list-avds
+          adb start-server
+          emulator -avd audit -no-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader -memory 2048 > "$RUNNER_TEMP/avd.log" 2>&1 &
           trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
-          timeout 100 adb wait-for-device || { tail -15 "$RUNNER_TEMP/avd.log"; exit 1; }
+          timeout 55 adb wait-for-device || { tail -15 "$RUNNER_TEMP/avd.log"; exit 1; }
           for i in $(seq 1 100); do
             if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
             sleep 2
