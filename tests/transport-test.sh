@@ -106,3 +106,31 @@ for bad in 'custom|tls|1.1.1.1|853||-' 'custom|udp|300.2.3.4|53|-|-' 'custom|tcp
 done
 [ "$(cat "$BASE/dns-provider")" = "$choice" ]
 echo "PASS: 16 DNS combinations and invalid settings"
+
+rm -f "$BASE/active" "$BASE/dns-provider"
+printf '0|1\nreal|shop.example.org\nblock|example.org\nfresh|test.example\n' | dns_policy_save
+apply_dns "$CFG"
+apply_dns "$CFG"
+python3 - "$CFG" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))['dns']
+assert d['disable_cache'] and len(d['servers'])==2
+assert d['servers'][1]['type']=='fakeip'
+a,b,c,f=d['rules']
+assert a['server']=='remote-dns' and b['action']=='reject' and c['disable_cache']
+assert f['query_type']==['A'] and f['server']=='fake-ip'
+PY
+cp "$BASE/dns-policy" "$T/original-policy"
+for bad in 'block|a..b' 'real|-oops.com' 'bad|x.org' 'block|a"b' 'fresh|*.invalid'; do
+ if printf '1|0\n%s\n' "$bad" | dns_policy_save; then exit 1; fi
+done
+if printf '1|0\nblock|abc\nreal|abc\n' | dns_policy_save; then exit 1; fi
+cmp "$BASE/dns-policy" "$T/original-policy"
+echo '1|0' | dns_policy_save
+apply_dns "$CFG"
+python3 - "$CFG" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))['dns']
+assert len(d['servers'])==1 and 'rules' not in d and 'disable_cache' not in d
+PY
+echo "PASS: DNS cache, FakeIP, ordered rules, invalid edits and reset"

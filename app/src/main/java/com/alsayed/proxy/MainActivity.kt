@@ -27,7 +27,7 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private val base = "/data/adb/alsayed-proxy"
-    private val installerSha256 = "301d22d8f7a8ab796801cb14939949a05d9933266dbac7fe1493e22cad5de89a"
+    private val installerSha256 = "88bd7d9b012661d1b425c00362c8a4475a690ddc9e84f2b3c8c20a89e4c83c99"
     private val installerRequest = 4211
     private val background = Design.background
     private val surface = Design.panel

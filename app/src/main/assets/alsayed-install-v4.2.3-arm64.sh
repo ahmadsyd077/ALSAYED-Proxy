@@ -443,7 +443,7 @@ install_engine(){
 
 # Called under the installer lock, with the previous core backed up.
 migrate_default_dns(){
- [ ! -f "$BASE/dns-provider" ] || return 0
+ [ ! -f "$BASE/dns-provider" ] && [ ! -f "$BASE/dns-policy" ] || return 0
  [ -f "$CFG" ] || return 0
  [ ! -f "$BASE/active" ] && [ ! -f "$BASE/transition" ] || return 1
  # Only replace the stock v7 DNS stanza. Never rewrite SOCKS endpoints.
@@ -523,14 +523,41 @@ dns_save(){
  dns_provider "$1" || return 1
  printf '%s\n' "$1" > "$BASE/dns-provider.tmp" && mv "$BASE/dns-provider.tmp" "$BASE/dns-provider"
 }
-apply_dns(){
- [ -f "$BASE/dns-provider" ] || return 0
- dns_provider || return 1
- awk -v ip="$dns_ip" -v host="$dns_host" -v proto="$proto" -v port="$dns_port" -v path="$dns_path" '
+dns_policy_save(){
+ [ ! -e "$BASE/active" ] && [ ! -e "$BASE/transition" ] || return 1
+ cat > "$BASE/dns-policy.tmp" || return 1
+ if dns_render "$BASE/dns-policy.tmp" /dev/null validate &&
+    mv "$BASE/dns-policy.tmp" "$BASE/dns-policy"; then return 0; fi
+ rm -f "$BASE/dns-policy.tmp"
+ return 1
+}
+dns_render(){
+ awk -v policy="$1" -v mode="$3" -v ip="$dns_ip" -v host="$dns_host" -v proto="$proto" -v port="$dns_port" -v path="$dns_path" '
+ function rule(v) {rules=rules (rules=="" ? "" : ",") v}
+ BEGIN {
+  if(policy!="/dev/null"){
+   if((getline line < policy)!=1 || line!~/^[01][|][01]$/) exit 1
+   disabled=substr(line,1,1)=="0"
+   fake=substr(line,3,1)=="1"
+   while((status=(getline line < policy))>0){
+    if(++count>32 || split(line,p,"[|]")!=2 || p[1]!~/^(real|block|fresh)$/) exit 1
+    domain=p[2]
+    if(length(domain)>253 || domain!~/^[a-z0-9.-]+$/ || seen[domain]++) exit 1
+    labels=split(domain,a,"[.]")
+    for(i=1;i<=labels;i++) if(length(a[i])<1 || length(a[i])>63 || a[i]~/^-|-$/) exit 1
+    action=(p[1]=="block" ? "\"action\":\"reject\"" : "\"action\":\"route\",\"server\":\"remote-dns\"")
+    if(p[1]=="fresh") action=action ",\"disable_cache\":true"
+    rule("{\"domain_suffix\":[\"" domain "\"]," action "}")
+   }
+   close(policy)
+   if(status<0) exit 1
+  }
+  if(fake) rule("{\"inbound\":[\"tproxy-in\"],\"query_type\":[\"A\"],\"action\":\"route\",\"server\":\"fake-ip\"}")
+ }
  /^ "dns":\{$/ {d=1}
  /^ },$/ {d=0}
  d && /^  "servers":\[\{$/ {inside=1; n++; print; next}
- inside && /^  \}\],$/ {
+ inside && /^  "final":"remote-dns",$/ {
   inside=0
   print "   \"type\":\"" proto "\","
   print "   \"tag\":\"remote-dns\","
@@ -539,11 +566,22 @@ apply_dns(){
   if(proto=="https") print "   \"path\":\"" path "\","
   if(proto=="https" || proto=="tls") print "   \"tls\":{\"enabled\":true,\"server_name\":\"" host "\"},"
   print "   \"detour\":\"proxy\""
+  if(fake) print "  },{\"type\":\"fakeip\",\"tag\":\"fake-ip\",\"inet4_range\":\"198.18.0.0/15\"}],"
+  else print "  }],"
+  if(disabled) print "  \"disable_cache\":true,"
+  if(rules!="") print "  \"rules\":[" rules "],"
  }
  inside {if($0~/\"tag\":\"remote-dns\"/) tag++; next}
  {print}
- END {if(tag!=1 || n!=1 || inside) exit 1}
- ' "$1" > "$1.dns" && "$BIN" check -c "$1.dns" && mv "$1.dns" "$1" || {
+ END {if(mode!="validate" && (tag!=1 || n!=1 || inside)) exit 1}
+ ' "$2"
+}
+apply_dns(){
+ [ -f "$BASE/dns-provider" ] || [ -f "$BASE/dns-policy" ] || return 0
+ dns_provider || return 1
+ policy_file=/dev/null
+ [ ! -f "$BASE/dns-policy" ] || policy_file="$BASE/dns-policy"
+ dns_render "$policy_file" "$1" render > "$1.dns" && "$BIN" check -c "$1.dns" && mv "$1.dns" "$1" || {
   rm -f "$1.dns"; return 1
  }
 }
@@ -1184,6 +1222,11 @@ case "${1:-menu}" in
  test-profile) TEST_ONLY=1 change;;
  dns-save) dns_save "$2";;
  dns-read) dns_provider && echo "DNS_PROVIDER=$provider";;
+ dns-policy-read)
+  echo DNS_POLICY
+  if [ -f "$BASE/dns-policy" ]; then cat "$BASE/dns-policy"; else echo '1|0'; fi
+  echo END_POLICY;;
+ dns-policy-save) dns_policy_save;;
  dns-options) dns_provider && echo "DNS_OPTIONS=$spec";;
  dns-configure) IFS= read -r request && dns_save "$request";;
  switch-profile) switch_profile;;

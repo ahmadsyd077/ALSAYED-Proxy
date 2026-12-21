@@ -137,4 +137,15 @@
     <string name="dns_path">مسار DoH</string>
     <string name="dns_plain">طلبات DNS غير مشفّرة. يحتاج UDP إلى دعم البروكسي.</string>
     <string name="dns_save">حفظ DNS</string>
+    <string name="dp_title">إعدادات DNS المتقدمة</string>
+    <string name="dp_cache">التخزين المؤقت لـ DNS</string>
+    <string name="dp_hint">تسري أول قاعدة مطابقة على النطاق ونطاقاته الفرعية. افصل للتعديل وأعد الاتصال للتطبيق.</string>
+    <string name="dp_warning">قد تؤثر عناوين IPv4 الافتراضية على بعض التطبيقات. لاستثناء نطاق اختر له عنوانًا حقيقيًا.</string>
+    <string name="dns_real">عنوان حقيقي عبر البروكسي</string>
+    <string name="dns_fresh">عنوان حقيقي دون تخزين مؤقت</string>
+    <string name="dns_block">رفض طلب DNS</string>
+    <string name="dp_add">إضافة قاعدة نطاق</string>
+    <string name="dp_up">نقل للأعلى</string>
+    <string name="dp_invalid">أدخل نطاقات صحيحة غير مكررة دون روابط أو نجوم.</string>
+    <string name="dp_save">حفظ إعدادات DNS المتقدمة</string>
 </resources>

@@ -875,6 +875,7 @@ class StudioActivity : ComponentActivity() {
                 ask(getString(R.string.setup_confirm)) { beginSetup() }
             }
             DnsProviderCard()
+            DnsPolicyCard()
             Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -974,6 +975,89 @@ class StudioActivity : ComponentActivity() {
                     it.matches(Regex("http://127\\.0\\.0\\.1:8787/#[0-9a-f]{64}"))
                 }?.takeIf { r.ok }
                 if (privateWebUrl == null) dialog = getString(R.string.web_unavailable)
+            }
+        }
+    }
+
+    @Composable
+    private fun DnsPolicyCard() {
+        val tool = "sh /data/adb/alsayed-proxy/tool.sh"
+        val actions = mapOf("real" to stringResource(R.string.dns_real),
+            "fresh" to stringResource(R.string.dns_fresh), "block" to stringResource(R.string.dns_block))
+        var cache by remember { mutableStateOf(true) }
+        var fake by remember { mutableStateOf(false) }
+        var saved by remember { mutableStateOf("") }
+        val rules = remember { mutableStateListOf<Pair<String, String>>() }
+        LaunchedEffect(installed, setupRunning, busy) {
+            if (setupRunning) saved = ""
+            if (installed && !setupRunning && !busy && saved.isEmpty()) {
+                core.execute("$tool dns-policy-read") { reply ->
+                    val lines = reply.output.lines().dropWhile { it != "DNS_POLICY" }.drop(1)
+                    val data = lines.takeWhile { it != "END_POLICY" }
+                    val rows = data.drop(1).map { it.substringBefore('|') to it.substringAfter('|') }
+                    if (reply.ok && "END_POLICY" in lines && data.firstOrNull() in listOf("0|0","0|1","1|0","1|1")
+                        && rows.size <= 32 && rows.all { it.first in actions }) {
+                        cache = data.first().startsWith("1")
+                        fake = data.first().endsWith("1")
+                        rules.clear()
+                        rules.addAll(rows)
+                        saved = data.joinToString("\n")
+                    } else saved = "unknown"
+                }
+            }
+        }
+        val enabled = !busy && !connected && installed
+        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.dp_title), color = White, fontWeight = FontWeight.Bold)
+                if (saved == "unknown" || !installed) Text(stringResource(R.string.doh_update), color = Secondary)
+                else if (saved.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.dp_cache), Modifier.weight(1f), color = White)
+                        Switch(checked = cache, onCheckedChange = { cache = it }, enabled = enabled)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("FakeIP · IPv4", Modifier.weight(1f), color = White)
+                        Switch(checked = fake, onCheckedChange = { fake = it }, enabled = enabled)
+                    }
+                    if (fake) Text(stringResource(R.string.dp_warning), color = Coral, fontSize = 13.sp)
+                    Text(stringResource(R.string.dp_hint), color = Secondary, fontSize = 13.sp)
+                    rules.forEachIndexed { index, row ->
+                        OutlinedTextField(row.second, { rules[index] = row.first to it },
+                            label = { Text("example.org") }, singleLine = true,
+                            enabled = enabled, modifier = Modifier.fillMaxWidth())
+                        DnsChoice(actions, row.first, enabled) { rules[index] = it to row.second }
+                        Row {
+                            TextButton(enabled = enabled && index > 0, onClick = {
+                                val moved = rules.removeAt(index)
+                                rules.add(index - 1, moved)
+                            }) { Text(stringResource(R.string.dp_up)) }
+                            TextButton(enabled = enabled, onClick = { rules.removeAt(index) }) {
+                                Text(stringResource(R.string.profile_delete), color = Coral)
+                            }
+                        }
+                    }
+                    OutlinedButton(enabled = enabled && rules.size < 32,
+                        onClick = { rules.add("real" to "") }) { Text(stringResource(R.string.dp_add)) }
+                    val header = (if (cache) "1" else "0") + "|" + (if (fake) "1" else "0")
+                    val domains = rules.map { it.second.trim().lowercase() }
+                    val payload = (listOf(header) + rules.mapIndexed { i, r -> r.first + "|" + domains[i] }).joinToString("\n")
+                    Button(enabled = enabled && saved != payload, onClick = {
+                        if (domains.distinct().size != domains.size || domains.any { domain ->
+                            domain.length > 253 || domain.split('.').any {
+                                it.length !in 1..63 || !it.matches(Regex("[a-z0-9-]+")) ||
+                                    it.startsWith("-") || it.endsWith("-")
+                            }
+                        }) dialog = getString(R.string.dp_invalid)
+                        else {
+                            busy = true
+                            core.execute("$tool dns-policy-save", stdin = payload + "\n") { reply ->
+                                busy = false
+                                if (reply.ok) saved = payload else dialog = getString(R.string.doh_failed)
+                            }
+                        }
+                    }) { Text(stringResource(R.string.dp_save)) }
+                }
             }
         }
     }

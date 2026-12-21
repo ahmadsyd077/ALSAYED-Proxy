@@ -137,4 +137,15 @@
     <string name="dns_path">DoH path</string>
     <string name="dns_plain">No DNS encryption. UDP requires proxy UDP support.</string>
     <string name="dns_save">Save DNS</string>
+    <string name="dp_title">Advanced DNS</string>
+    <string name="dp_cache">DNS cache</string>
+    <string name="dp_hint">First match wins for a domain and its subdomains. Disconnect to edit. Reconnect to apply.</string>
+    <string name="dp_warning">Synthetic IPv4 answers may affect some apps. Use a real address rule to exclude a domain.</string>
+    <string name="dns_real">Real address via proxy</string>
+    <string name="dns_fresh">Real address without cache</string>
+    <string name="dns_block">Reject DNS request</string>
+    <string name="dp_add">Add domain rule</string>
+    <string name="dp_up">Move up</string>
+    <string name="dp_invalid">Enter unique valid domains without URLs or wildcards.</string>
+    <string name="dp_save">Save advanced DNS</string>
 </resources>
