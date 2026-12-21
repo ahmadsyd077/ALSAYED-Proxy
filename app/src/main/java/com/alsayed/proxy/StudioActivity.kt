@@ -92,7 +92,7 @@ private val Blue: Color @Composable get() = MaterialTheme.colorScheme.primary
 private val Mint: Color @Composable get() = MaterialTheme.colorScheme.secondary
 private val Coral: Color @Composable get() = MaterialTheme.colorScheme.error
 private val Amber = Color(0xFFF59E0B)
-private val DarkEmerald = darkColorScheme(
+internal val DarkEmerald = darkColorScheme(
     primary = Color(0xFF34D399), onPrimary = Color(0xFF101319),
     secondary = Color(0xFF10B981), onSecondary = Color(0xFF101319),
     background = Color(0xFF101319), onBackground = Color(0xFFF1F5F9),
@@ -100,7 +100,7 @@ private val DarkEmerald = darkColorScheme(
     surfaceVariant = Color(0xFF26343D), onSurfaceVariant = Color(0xFFB9C7D1),
     error = Color(0xFFFF8B8B)
 )
-private val LightEmerald = lightColorScheme(
+internal val LightEmerald = lightColorScheme(
     primary = Color(0xFF047857), onPrimary = Color.White,
     secondary = Color(0xFF059669), onSecondary = Color.White,
     background = Color(0xFFF7F9FB), onBackground = Color(0xFF18262B),
@@ -268,6 +268,10 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun selectTab(next: Int) {
+        if (next == 1) {
+            if (!busy) startActivity(Intent(this, RoutingActivity::class.java))
+            return
+        }
         if (tab == next) {
             if (next == 0 && !checkingExit && !busy) refresh()
             return
@@ -533,7 +537,6 @@ class StudioActivity : ComponentActivity() {
             ) { page ->
                 when (page) {
                     0 -> HomeScreen()
-                    1 -> AppsScreen()
                     else -> SettingsScreen()
                 }
             }
@@ -834,34 +837,6 @@ class StudioActivity : ComponentActivity() {
                     ) { Icon(Icons.Rounded.PowerSettingsNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(R.string.connect)) }
                 }
             }
-        }
-    }
-
-    @Composable
-    private fun AppsScreen() {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)) {
-            Text("APP CONTROL", color = Blue, fontSize = 11.sp, letterSpacing = 2.sp)
-            Text(stringResource(R.string.routing_title), color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(13.dp))
-            Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-                Column(Modifier.padding(20.dp)) {
-                    Icon(Icons.Rounded.Apps, null, modifier = Modifier.size(33.dp), tint = Blue)
-                    Spacer(Modifier.height(14.dp))
-                    Text(stringResource(R.string.routing_choose), fontWeight = FontWeight.SemiBold,
-                        fontSize = 19.sp, color = White)
-                    Text(stringResource(R.string.routing_modes),
-                        fontSize = 13.sp, color = Secondary)
-                    Spacer(Modifier.height(18.dp))
-                    Button(
-                        onClick = { startActivity(Intent(this@StudioActivity, RoutingActivity::class.java)) },
-                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(15.dp)
-                    ) { Text(stringResource(R.string.routing_manage)) }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.routing_shared),
-                color = Secondary, fontSize = 12.sp)
         }
     }
 

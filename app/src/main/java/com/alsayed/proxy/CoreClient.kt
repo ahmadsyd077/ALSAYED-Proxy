@@ -16,7 +16,7 @@ class CoreClient(private val context: Context) {
     private val base = "/data/adb/alsayed-proxy"
     private val installerDigest = "88bd7d9b012661d1b425c00362c8a4475a690ddc9e84f2b3c8c20a89e4c83c99"
 
-    fun execute(command: String, stdin: String? = null, seconds: Long = 90, callback: (CoreReply) -> Unit) {
+    fun execute(command: String, stdin: String? = null, seconds: Long = 90, maxOutput: Int = 24000, callback: (CoreReply) -> Unit) {
         thread {
             val result = try {
                 val process = ProcessBuilder("su", "-c", command)
@@ -30,7 +30,7 @@ class CoreClient(private val context: Context) {
                     process.inputStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
                             synchronized(capture) {
-                                if (capture.length < 24000) capture.append(line.take(650)).append('\n')
+                                if (capture.length < maxOutput) capture.append(line.take(650)).append('\n')
                             }
                         }
                     }

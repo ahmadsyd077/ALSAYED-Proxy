@@ -148,4 +148,22 @@
     <string name="dp_up">نقل للأعلى</string>
     <string name="dp_invalid">أدخل نطاقات صحيحة غير مكررة دون روابط أو نجوم.</string>
     <string name="dp_save">حفظ إعدادات DNS المتقدمة</string>
+    <string name="ar_all">جميع التطبيقات</string>
+    <string name="ar_only">توجيه المحددة فقط</string>
+    <string name="ar_exclude">استثناء المحددة</string>
+    <string name="ar_apply">حفظ وتطبيق</string>
+    <string name="ar_refresh">تحديث القائمة</string>
+    <string name="ar_load_failed">تعذّر تحميل القائمة كاملة. تحقّق من الروت وتثبيت المحرك.</string>
+    <string name="ar_back">رجوع</string>
+    <string name="ar_search">ابحث باسم التطبيق أو الحزمة</string>
+    <string name="ar_count">المحددة %1$d · المعروضة %2$d</string>
+    <string name="ar_selected">عرض المحددة</string>
+    <string name="ar_all_info">يمر اتصال جميع التطبيقات المؤهلة عبر البروكسي. غيّر الوضع أعلاه لاختيار تطبيقات بعينها.</string>
+    <string name="ar_empty">لا توجد تطبيقات مطابقة</string>
+    <string name="ar_none">لم تحدد أي تطبيق. لن يمر أي تطبيق عبر البروكسي في هذا الوضع.</string>
+    <string name="ar_discard">تجاهل التغييرات</string>
+    <string name="ar_confirm">%1$s · عدد المحددة %2$d. يُحفظ الوضع الحالي فقط وقد ينقطع الاتصال للحظات.</string>
+    <string name="ar_unsaved">لديك تعديلات لم تُحفظ.</string>
+    <string name="ar_saved">تم تطبيق التوجيه</string>
+    <string name="ar_failed">تعذّر تطبيق التوجيه. تحقّق من الروت والتطبيقات المثبتة.</string>
 </resources>
