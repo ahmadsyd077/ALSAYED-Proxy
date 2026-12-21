@@ -191,6 +191,7 @@ class StudioActivity : ComponentActivity() {
     private var hsSaved = mapOf("default" to "block")
     private var hsSavedProtection by mutableStateOf(true)
     private var hsStale by mutableStateOf(false)
+    private var vpnSupported by mutableStateOf(false)
     private var resumed by mutableStateOf(false)
     private var hsBytes = emptyMap<String, Pair<Long, Long>>()
     private var hsTime = 0L
@@ -236,6 +237,7 @@ class StudioActivity : ComponentActivity() {
             }
         }
         core = CoreClient(this)
+        chosenId = getSharedPreferences("alsayed-ui", MODE_PRIVATE).getString("chosen_profile", "").orEmpty()
         allowDirect = ReconnectService.directAllowed(this)
         autoReconnect = ReconnectService.enabled(this)
         showDetails = ReconnectService.wantsDetails(this)
@@ -273,6 +275,17 @@ class StudioActivity : ComponentActivity() {
     private var eventsRegistered = false
     private var generation = 0L
     private var preferredId = ""
+    private var chosenId by mutableStateOf("")
+    private var statusRequest = 0L
+    private var checkedSession: String? = null
+    private var checkedNetwork: android.net.Network? = null
+    private var checkedAt = 0L
+    private var profileRequest = 0L
+
+    private fun selectProfile(id: String) {
+        chosenId = id
+        getSharedPreferences("alsayed-ui", MODE_PRIVATE).edit().putString("chosen_profile", id).apply()
+    }
     private var exitSample by mutableStateOf<ExitSample?>(null)
     private var checkingExit by mutableStateOf(false)
     private var exitFailed by mutableStateOf(false)
@@ -293,6 +306,10 @@ class StudioActivity : ComponentActivity() {
 
     private fun clearSamples() {
         generation++
+        statusRequest++
+        checkedSession = null
+        checkedNetwork = null
+        checkedAt = 0L
         mainHandler.removeCallbacks(rotationCheck)
         exitSample = null
         checkingExit = false
@@ -312,8 +329,7 @@ class StudioActivity : ComponentActivity() {
             false
         }
         loadProfiles()
-        readHotspot()
-        refresh()
+        refresh(force = returningFromWeb)
     }
 
     private fun leaveHome() {
@@ -324,23 +340,18 @@ class StudioActivity : ComponentActivity() {
             eventsRegistered = false
         }
         defaultNetwork = null
-        clearSamples()
+        mainHandler.removeCallbacks(rotationCheck)
     }
 
     private fun selectTab(next: Int) {
-        if (next == 1 && !busy) {
-            readHotspot()
-            loadProfiles()
-        }
-        if (tab == next) {
-            if (next == 0 && !checkingExit && !busy) refresh()
-            return
-        }
+        if (tab == next) return
         tab = next
         if (next == 0) enterHome() else {
             leaveHome()
-            // Leaving Home invalidates its pending status check.
-            refresh()
+            if (!busy) {
+                if (next == 1) loadProfiles()
+                readHotspot()
+            }
         }
     }
 
@@ -348,7 +359,8 @@ class StudioActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.action == ConnectionNotice.OPEN) {
             tab = 0
-            if (watchingHome && !busy) refresh()
+            if (watchingHome && !busy) refresh(force = false)
+            else if (resumed) enterHome()
         }
     }
 
@@ -359,7 +371,7 @@ class StudioActivity : ComponentActivity() {
         if (returningFromWeb) refreshPanelNotice = true
         if (tab == 0) enterHome()
         else {
-            refresh()
+            refresh(force = returningFromWeb)
             readHotspot()
             if (tab == 1) loadProfiles()
         }
@@ -373,22 +385,25 @@ class StudioActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun probeExit(ticket: Long) {
+    private fun probeExit(ticket: Long, session: String?) {
         if (!eventsRegistered) defaultNetwork = connectivity?.activeNetwork
         if (defaultNetwork == null) {
             exitFailed = true
             return
         }
         checkingExit = true
+        checkedSession = session
+        checkedNetwork = defaultNetwork
         core.profile("active-test", preferredId) { result ->
-            if (!watchingHome || ticket != generation) return@profile
+            if (ticket != generation || isDestroyed) return@profile
             checkingExit = false
-            val sample = ExitSample.parse(result)
+            val sample = ExitSample.parse(result)?.takeIf { session == null || it.sessionKey == session }
+            checkedAt = android.os.SystemClock.elapsedRealtime()
             exitSample = sample
             if (sample != null) ReconnectService.onHomeSample(sample)
             exitFailed = sample == null
             // Rotation has no Android callback when only the upstream IP changes.
-            mainHandler.postDelayed(rotationCheck, 30 * 60_000L)
+            if (watchingHome) mainHandler.postDelayed(rotationCheck, 30 * 60_000L)
         }
     }
 
@@ -414,11 +429,11 @@ class StudioActivity : ComponentActivity() {
         }
     }
 
-    private fun refresh() {
-        clearSamples()
-        val ticket = generation
+    private fun refresh(force: Boolean = true) {
+        if (force) clearSamples()
+        val request = ++statusRequest
         core.status { r ->
-            if (ticket != generation || isDestroyed) return@status
+            if (request != statusRequest || isDestroyed) return@status
             installed = !r.output.contains("CORE_MISSING")
             // Preserve the ability to stop an interrupted or unhealthy route.
             val lines = r.output.lineSequence().map { it.trim() }.toSet()
@@ -444,7 +459,23 @@ class StudioActivity : ComponentActivity() {
                 if (showDetails && !canNotify) requestNoticePermission(false)
                 ReconnectService.observe(this)
             }
-            if (ready && watchingHome) probeExit(ticket)
+            val session = lines.singleOrNull { it.startsWith("CORE_SESSION=") }?.substringAfter('=')
+            val now = android.os.SystemClock.elapsedRealtime()
+            val age = now - checkedAt
+            val sameSession = ready && session != null && checkedSession == session &&
+                checkedNetwork != null && checkedNetwork == connectivity?.activeNetwork
+            // Only reuse a live sample for the same PID, start tick and Android network.
+            val reusable = sameSession && (checkingExit ||
+                (exitSample != null && age in 0 until 30 * 60_000L) ||
+                (exitFailed && age in 0 until 60_000L))
+            if (!reusable && (checkedSession != null || checkingExit || exitSample != null || exitFailed)) clearSamples()
+            if (ready && watchingHome) {
+                if (!reusable) probeExit(generation, session)
+                else if (!checkingExit) {
+                    mainHandler.removeCallbacks(rotationCheck)
+                    mainHandler.postDelayed(rotationCheck, (30 * 60_000L - age).coerceAtLeast(1000L))
+                }
+            }
         }
     }
 
@@ -452,11 +483,10 @@ class StudioActivity : ComponentActivity() {
         if (hsLoading || isDestroyed) return
         hsLoading = true
         val revision = hsRevision
-        val forHotspot = tab == 1
-        core.tether("read", includeStations = forHotspot) { result ->
+        core.tether("read") { result ->
             hsLoading = false
             if (isDestroyed) return@tether
-            if (revision != hsRevision || (!forHotspot && tab == 1)) {
+            if (revision != hsRevision) {
                 if (!busy) readHotspot()
                 return@tether
             }
@@ -466,6 +496,7 @@ class StudioActivity : ComponentActivity() {
                 else hsStale = true
                 return@tether
             }
+            vpnSupported = "HS_VPN_SUPPORTED" in lines
             hsStale = false
             hotspotState = when {
                 "HS_ON" in lines -> "on"
@@ -500,14 +531,6 @@ class StudioActivity : ComponentActivity() {
                 clients[mac] = DeviceTraffic(up, down,
                     if (valid) (up-old.first)*1000/elapsed else null,
                     if (valid) (down-old.second)*1000/elapsed else null)
-            }
-            // Station observations have no traffic counters. Never replace metered clients.
-            if (hotspotState == "on" || hotspotState == "off") {
-                val observed = Regex("VISIBLE ((?:[0-9A-F]{2}:){5}[0-9A-F]{2})")
-                for (line in lines) {
-                    val mac = observed.matchEntire(line)?.groupValues?.get(1) ?: continue
-                    if (mac !in clients) clients[mac] = null
-                }
             }
             hsBytes = counts
             hsTime = now
@@ -550,13 +573,15 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun loadProfiles() {
+        val request = ++profileRequest
         core.profile("list-modes") { r ->
-            if (r.ok) {
+            if (r.ok && request == profileRequest && !isDestroyed) {
                 entries = r.output.lineSequence().mapNotNull { line ->
                     val p = line.split('|')
                     if (p.size == 4 && p[0].matches(Regex("[0-9a-f]{24}")))
                         ProxyEntry(p[0], p[1], p[2], p[3]) else null
                 }.toList()
+                if (chosenId.isNotBlank() && entries.none { it.id == chosenId }) selectProfile("")
             }
         }
     }
@@ -575,7 +600,7 @@ class StudioActivity : ComponentActivity() {
             busy = false
             when (verb) {
                 "test" -> {
-                    if (ticket != generation || !watchingHome) return@profile
+                    if (ticket != generation || isDestroyed) return@profile
                     val sample = ExitSample.parse(result)
                     manualChecks[item.id] = false
                     if (sample != null) measurements[item.id] = sample
@@ -785,6 +810,8 @@ class StudioActivity : ComponentActivity() {
         }
         val sample = exitSample?.takeUnless { interrupted }
         val owner = entries.firstOrNull { it.id == sample?.profileId }
+        val selected = entries.firstOrNull { it.id == chosenId }
+        var choosing by remember { mutableStateOf(false) }
         val tint = when {
             recovery == Recovery.FAILED -> Coral
             interrupted -> Amber
@@ -818,14 +845,47 @@ class StudioActivity : ComponentActivity() {
                             }
                         }
                         Spacer(Modifier.height(12.dp))
+                        Box(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                .background(Midnight.copy(alpha = .62f))
+                                .clickable(enabled = !busy && installed) {
+                                    if (entries.isEmpty()) { editing = null; form = true } else choosing = true
+                                }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Dns, null, tint = Blue)
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Text(stringResource(if (connected) R.string.next_profile else R.string.chosen_profile),
+                                        style = MaterialTheme.typography.labelMedium, color = Secondary)
+                                    Text(selected?.name ?: stringResource(if (entries.isEmpty()) R.string.profile_add else R.string.pick_profile),
+                                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(Icons.Rounded.ExpandMore, null, tint = Secondary)
+                            }
+                            DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                                entries.forEach { profile ->
+                                    DropdownMenuItem(
+                                        text = { Text(profile.name) },
+                                        leadingIcon = { RadioButton(selected = profile.id == chosenId, onClick = null) },
+                                        onClick = { selectProfile(profile.id); choosing = false })
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
                         val signal by animateColorAsState(if (connected) tint else Blue, label = "Connection")
                         Box(Modifier.size(134.dp).background(signal.copy(alpha = .07f), CircleShape)
                             .border(1.dp, signal.copy(alpha = .15f), CircleShape)
                             .padding(8.dp).clip(CircleShape).background(Layer)
                             .border(2.dp, signal.copy(alpha = .8f), CircleShape)
                             .clickable(enabled = installed && !busy) {
-                                ask(getString(if (connected) R.string.confirm_stop else R.string.confirm_start)) {
-                                    operate(if (connected) "stop" else "start") { refresh() }
+                                when {
+                                    connected -> ask(getString(R.string.confirm_stop)) {
+                                        if (connected) operate("stop") { refresh() }
+                                    }
+                                    selected != null -> ask(getString(R.string.dashboard_use, selected.name)) {
+                                        if (!connected && selected.id == chosenId) actionProfile("connect", selected)
+                                    }
+                                    entries.isEmpty() -> { editing = null; form = true }
+                                    else -> choosing = true
                                 }
                             }, contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -892,7 +952,7 @@ class StudioActivity : ComponentActivity() {
             hsDirty = hsDraft != hsSaved || hsProtected != hsSavedProtection
         }
         HotspotDashboard(
-            state = hotspotState, profiles = entries, clients = hsClients, draft = hsDraft,
+            state = hotspotState, vpnSupported = vpnSupported, profiles = entries, clients = hsClients, draft = hsDraft,
             protection = hsProtected, appliedProtection = hsSavedProtection, down = hsDown,
             dirty = hsDirty, busy = busy, stale = hsStale,
             onRoute = { mac, value ->
@@ -957,7 +1017,7 @@ class StudioActivity : ComponentActivity() {
     @Composable
     private fun ExitDetails(sample: ExitSample) {
         val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-        val timing = stringResource(R.string.profile_timing, sample.latencyMs)
+        val timing = "HTTPS ${sample.latencyMs} ms"
         val time = DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(Date(sample.measuredAt))
         Row(Modifier.fillMaxWidth().background(Midnight.copy(alpha = .60f), RoundedCornerShape(14.dp))
             .padding(horizontal = 13.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -968,7 +1028,13 @@ class StudioActivity : ComponentActivity() {
                     color = Secondary, fontSize = 12.sp, lineHeight = 18.sp)
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text(timing, color = if (sample.latencyMs >= 800) Amber else Blue,
+                sample.tcpMs?.let { ms ->
+                    Text("TCP $ms ms", color = if (ms >= 800) Amber else Blue,
+                        style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
+                        fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                }
+                Text(timing, color = Secondary,
+                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
                 Text(stringResource(R.string.last_test, time), color = Secondary, fontSize = 12.sp,
                     lineHeight = 18.sp, textAlign = TextAlign.End)
@@ -981,16 +1047,15 @@ class StudioActivity : ComponentActivity() {
         val live = exitSample?.takeIf { connected && it.profileId == item.id }
         val measured = live ?: measurements[item.id]
         var menu by remember { mutableStateOf(false) }
-        Card(Modifier.fillMaxWidth().animateContentSize(),
-            border = if (live != null) androidx.compose.foundation.BorderStroke(1.dp, Blue) else null,
+        val selected = chosenId == item.id
+        Card(Modifier.fillMaxWidth().animateContentSize().clickable(enabled = !busy) { selectProfile(item.id) },
+            border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, Blue) else null,
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = Layer)) {
             Column(Modifier.padding(17.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(15.dp))
-                        .background(Layer2), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Dns, null, tint = Blue, modifier = Modifier.size(23.dp))
-                    }
+                    RadioButton(selected = selected, onClick = { selectProfile(item.id) },
+                        enabled = !busy, modifier = Modifier.semantics { contentDescription = item.name })
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(item.name, color = White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
@@ -1043,13 +1108,6 @@ class StudioActivity : ComponentActivity() {
                         enabled = !busy && !checkingExit, modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) { Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(if (live != null) R.string.profile_retest else R.string.profile_test)) }
-                    if (live == null) Button(
-                        onClick = { ask(getString(R.string.dashboard_use, item.name)) {
-                            actionProfile("connect", item)
-                        } },
-                        enabled = !busy && !(connected && checkingExit && preferredId == item.id), modifier = Modifier.weight(1.2f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) { Icon(Icons.Rounded.PowerSettingsNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(stringResource(R.string.connect)) }
                 }
             }
         }

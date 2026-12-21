@@ -298,4 +298,13 @@
     <string name="profile_timing">%1$d ms</string>
     <string name="profile_retest">Test connection again</string>
     <string name="hs_waiting">No devices detected yet. Open a website on the connected device, then refresh.</string>
+    <string name="pick_profile">Select a profile</string>
+    <string name="chosen_profile">Selected profile</string>
+    <string name="next_profile">Next connection</string>
+    <string name="phone_vpn">Phone VPN</string>
+    <string name="vpn_hint">Use the active VPN from another app. Traffic stops if its tunnel closes.</string>
+    <string name="vpn_off">VPN route blocked. Connect an IPv4 VPN on the phone and restart hotspot routing.</string>
+    <string name="vpn_update">Update the core in Settings to use the phone VPN.</string>
+    <string name="route_clear">Clear selection</string>
+    <string name="route_auto_hint">No selection uses the default route.</string>
 </resources>

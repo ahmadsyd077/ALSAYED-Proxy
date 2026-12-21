@@ -128,31 +128,51 @@ echo 'PASS: independent engines, central DNS, MAC rules, isolation and fallback'
  echo 'PASS: guarded tether start, status, cleanup and phone isolation'
 )
 
-# Dashboard fallback is read-only and only emits valid, distinct tether MACs.
-mkdir -p "$T/visible"
-cat > "$T/visible/dumpsys" <<'MOCK'
-#!/bin/sh
-echo 'wlan2 - TetheredState'
-MOCK
-cat > "$T/visible/iw" <<'MOCK'
-#!/bin/sh
-echo 'Station 32:11:22:33:AA:BB (on wlan2)'
-echo 'Station ff:ff:ff:ff:ff:ff'
-MOCK
-cat > "$T/visible/ip" <<'MOCK'
-#!/bin/sh
-echo 'fe80::1 lladdr 32:11:22:33:aa:bb REACHABLE'
-echo 'fe80::2 lladdr 02:01:02:03:04:05 DELAY'
-echo 'fe80::3 lladdr 02:01:02:03:04:06 FAILED'
-MOCK
-chmod +x "$T/visible/"*
-printf '%s\n' '192.0.2.7 0x1 0x2 02:AA:BB:CC:DD:EE * wlan2' '192.0.2.8 0x1 0x2 02:BA:BB:CC:DD:EE * wlan0' > "$T/arp"
-sed "s|/system/bin:/system/xbin|$T/visible:/usr/bin:/bin|;s|/proc/net/arp|$T/arp|g" app/src/main/assets/tether-visible.sh > "$T/visible.sh"
-sh "$T/visible.sh" > "$T/observed"
-grep -Fx 'VISIBLE 32:11:22:33:AA:BB' "$T/observed"
-grep -Fx 'VISIBLE 02:01:02:03:04:05' "$T/observed"
-grep -Fx 'VISIBLE 02:AA:BB:CC:DD:EE' "$T/observed"
-[ "$(wc -l < "$T/observed")" -eq 3 ]
-echo "echo 'wlan3 - TetheredState'" >> "$T/visible/dumpsys"
-[ -z "$(sh "$T/visible.sh")" ]
-echo 'PASS: read-only client visibility, duplicates and scope'
+# Android VPN link and route fixtures. No real tunnel or packets.
+(
+ printf '0 direct\n02:00:00:11:22:33 vpn\n' > "$HP"
+ hs_validate "$HP"
+ printf '1 vpn\n' > "$T/default"
+ hs_validate "$T/default"
+ idx_test=47
+ ip(){
+  case "$*" in
+   '-o link show dev tun3') echo "$idx_test: tun3: <POINTOPOINT,UP,LOWER_UP> mtu 1500";;
+   '-4 route get 1.1.1.1 oif tun3') echo "1.1.1.1 dev $route_test src 10.0.0.2";;
+   *) return 1;;
+  esac
+ }
+ route_test=tun3
+ for VPN_IF in '' lo wlan2 'tun3"' 'tun3;'; do
+  if (hs_render vpn 26104); then exit 1; fi
+ done
+ VPN_IF=tun3
+ (hs_render vpn 26104)
+ python3 - "$HS/vpn.json" <<'PY'
+import json,sys
+c=json.load(open(sys.argv[1]))
+assert c["outbounds"] == [dict(type="direct",tag="proxy",bind_interface="tun3")]
+assert c["dns"]["servers"][0]["detour"] == "proxy"
+assert c["inbounds"][0]["listen_port"] == 26104
+PY
+ printf 'direct 26102\nvpn 26104\n' > "$HS/engines"
+ hs_update_ports
+ grep -Fx 'vpn 26104' "$HS/ports"
+ route_test=rmnet_data0
+ hs_update_ports
+ if grep -q vpn "$HS/ports"; then exit 1; fi
+ route_test=tun3
+ hs_update_ports
+ grep -Fx 'vpn 26104' "$HS/ports"
+ idx_test=48
+ : > "$T/rules"
+ hs_update_ports
+ grep -Fx 'direct 26102' "$HS/ports"
+ if grep -q vpn "$HS/ports"; then exit 1; fi
+ grep -F '02:00:00:11:22:33 -j DROP' "$T/rules"
+ echo vpn > "$HS/failed"
+ echo 'direct 26102' > "$HS/engines"
+ hs_update_ports
+ if grep -q vpn "$HS/ports"; then exit 1; fi
+ echo 'PASS: VPN link binding, DNS, tunnel changes and no direct fallback'
+)

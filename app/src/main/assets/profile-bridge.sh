@@ -157,7 +157,7 @@ case "${1:-}" in
   trace=$({
     printf 'proxy = "socks5h://%s:%s"\n' "$host" "$port"
     if [ -n "$user" ]; then printf 'proxy-user = "%s:%s"\n' "$user" "$pass"; fi
-  } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 15 --max-time 30 -fsS -w '\nASPT_TIME=%{time_total}\n' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo "TEST_FAILED"; exit 1; }
+  } | "$B/bin/curl.real" -q --config - --noproxy "" --connect-timeout 15 --max-time 30 -fsS -w '\nASPT_TCP=%{time_connect}\nASPT_TIME=%{time_total}\n' https://1.1.1.1/cdn-cgi/trace 2>/dev/null) || { echo "TEST_FAILED"; exit 1; }
   if [ "$1" = active-test ]; then
    owner=$(matching_profile "$id")
    now=$(active_proxy) || exit 1
@@ -174,6 +174,7 @@ case "${1:-}" in
    fi
   fi
   printf '%s\n' "$trace" | awk '
+   /^ASPT_TCP=[0-9]+[.][0-9]+$/ {sub(/^ASPT_TCP=/,""); if($0+0>0)printf "TCP_MS=%.0f\n",$0*1000}
    /^ASPT_TIME=[0-9]+[.][0-9]+$/ {sub(/^ASPT_TIME=/,"");printf "LATENCY_MS=%.0f\n",$0*1000; ok++}
    /^ip=[0-9a-fA-F:.]+$/ && length($0)<=48 {sub(/^ip=/,"");print "EXIT_IP=" $0; ips++}
    /^loc=[A-Z][A-Z]$/ {sub(/^loc=/,"");print "EXIT_COUNTRY=" $0}

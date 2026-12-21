@@ -14,7 +14,7 @@ data class CoreReply(val ok: Boolean, val output: String)
 class CoreClient(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val base = "/data/adb/alsayed-proxy"
-    private val installerDigest = "9a06e115f92dcf693a84afd4010a601945c5221ebab4f99e8d98956e04c079c3"
+    private val installerDigest = "d743351b840b2fc487f8e3d74ce5678ed42aae26443039f5f063b43e6a7c5da3"
 
     fun execute(command: String, stdin: String? = null, seconds: Long = 90, maxOutput: Int = 24000,
                 onReady: (() -> Unit)? = null, callback: (CoreReply) -> Unit) {
@@ -61,7 +61,9 @@ class CoreClient(private val context: Context) {
             "if [ -f \"\$B/transition\" ]; then echo TRANSITION; fi; " +
             "if [ -f \"\$B/pid\" ]; then p=\$(cat \"\$B/pid\"); " +
             "case \"\$p\" in ''|*[!0-9]*) echo PID_INVALID;; " +
-            "*) if [ \"\$p\" -gt 1 ] 2>/dev/null && kill -0 \"\$p\" 2>/dev/null && [ \"\$(readlink /proc/\$p/exe 2>/dev/null)\" = \"\$B/sing-box\" ]; then echo ENGINE_RUNNING; else echo ENGINE_STOPPED; fi;; esac; " +
+            "*) if [ \"\$p\" -gt 1 ] 2>/dev/null && kill -0 \"\$p\" 2>/dev/null && [ \"\$(readlink /proc/\$p/exe 2>/dev/null)\" = \"\$B/sing-box\" ]; then echo ENGINE_RUNNING; " +
+            "ticks=\$(awk 'NR==1{print \$22}' /proc/\$p/stat 2>/dev/null); " +
+            "case \"\$ticks\" in ''|*[!0-9]*) ;; *) echo CORE_SESSION=\$p:\$ticks;; esac; else echo ENGINE_STOPPED; fi;; esac; " +
             "else echo ENGINE_STOPPED; fi; " +
             "if iptables -t mangle -C OUTPUT -j ASPT_OUT 2>/dev/null && " +
             "iptables -t mangle -C PREROUTING -j ASPT_IN 2>/dev/null && " +
@@ -71,16 +73,23 @@ class CoreClient(private val context: Context) {
         execute(command, callback = done)
     }
 
-    private val visibleClients by lazy {
-        context.assets.open("tether-visible.sh").bufferedReader().use { it.readText() }
-    }
+    // Android must report a VPN for this user. Never guess tun0 or use a physical network.
+    private fun vpnDevice(): String? = runCatching {
+        val manager = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return null
+        val network = manager.activeNetwork ?: return null
+        val caps = manager.getNetworkCapabilities(network) ?: return null
+        if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return null
+        val link = manager.getLinkProperties(network) ?: return null
+        if (link.linkAddresses.none { it.address is java.net.Inet4Address }) return null
+        link.interfaceName?.takeIf { it.matches(Regex("[a-zA-Z][a-zA-Z0-9_.-]{0,14}")) }
+    }.getOrNull()
 
-    fun tether(verb: String, payload: String? = null, includeStations: Boolean = false, done: (CoreReply) -> Unit) {
+    fun tether(verb: String, payload: String? = null, done: (CoreReply) -> Unit) {
         require(verb in listOf("read", "start", "save", "stop"))
-        val command = "sh '$base/tool.sh' hs-$verb"
-        val query = if (verb == "read" && includeStations) "$command || exit 1\n$visibleClients" else command
-        execute(query, stdin = payload,
-            seconds = if (verb == "start") 240 else 30, callback = done)
+        val vpn = if (verb == "start" && payload?.lineSequence()?.any { it.endsWith(" vpn") } == true)
+            vpnDevice() else null
+        val command = "sh '$base/tool.sh' hs-$verb" + (vpn?.let { " '$it'" } ?: "")
+        execute(command, stdin = payload, seconds = if (verb == "start") 240 else 30, callback = done)
     }
 
     fun action(verb: String, done: (CoreReply) -> Unit) {

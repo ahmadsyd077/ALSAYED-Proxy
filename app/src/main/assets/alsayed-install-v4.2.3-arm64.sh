@@ -1379,7 +1379,7 @@ hs_policy(){
 }
 hs_validate(){
  awk '
- function target(x){return x=="direct" || x=="block" || (length(x)==24 && x~/^[a-f0-9]+$/)}
+ function target(x){return x=="vpn" || x=="direct" || x=="block" || (length(x)==24 && x~/^[a-f0-9]+$/)}
  NF!=2 || !target($2) {exit 1}
  NR==1 {if($1!="0" && $1!="1") exit 1; next}
  {
@@ -1389,7 +1389,7 @@ hs_validate(){
  END{if(NR<1 || NR>257) exit 1}
  ' "$1" || return 1
  while read -r who dest; do
-  case "$dest" in direct|block) ;; *) [ -f "$BASE/profiles/$dest.profile" ] || { echo MISSING_PROFILE; return 1; };; esac
+  case "$dest" in direct|block|vpn) ;; *) [ -f "$BASE/profiles/$dest.profile" ] || { echo MISSING_PROFILE; return 1; };; esac
  done < "$1"
 }
 hs_close_lock(){
@@ -1406,11 +1406,30 @@ hs_alive(){
  [ "$(readlink "/proc/$hp_pid/exe" 2>/dev/null)" = "$BIN" ] &&
   tr '\000' '\n' < "/proc/$hp_pid/cmdline" | grep -Fxq "$HS/$1.json"
 }
+# Only use the IPv4 VPN interface supplied by Android at apply time.
+# Pin the link index so a replacement tunnel requires explicit reapplication.
+hs_vpn_index()(
+ case "$1" in ''|lo|"$HI"|[!a-zA-Z]*|*[!a-zA-Z0-9_.-]*) return 1;; esac
+ ip -o link show dev "$1" 2>/dev/null | awk '
+  $1~/^[0-9]+:$/ && /[<,]POINTOPOINT[,>]/ && /[<,]UP[,>]/ {sub(/:$/,"",$1);print $1; ok++}
+  END {exit (ok!=1)}'
+)
+hs_vpn_ready()(
+ read -r dev idx < "$HS/vpn-link" || return 1
+ now=$(hs_vpn_index "$dev") && [ "$idx" = "$now" ] || return 1
+ ip -4 route get 1.1.1.1 oif "$dev" 2>/dev/null | awk -v name="$dev" '
+  {for(i=1;i<NF;i++) if($i=="dev" && $(i+1)==name) found=1}
+  END {exit !found}'
+)
+hs_ready(){
+ hs_alive "$1" || return 1
+ [ "$1" != vpn ] || hs_vpn_ready
+}
 hs_render(){
  # Use the same DNS policy, transport validation and options as the handset.
  CFG="$HS/$1.json"
  PORT=$2
- if [ "$1" = direct ]; then
+ if [ "$1" = direct ] || [ "$1" = vpn ]; then
   transport=both
   raw=127.0.0.1:1
  else
@@ -1420,12 +1439,23 @@ hs_render(){
   transport=${transport:-both}
  fi
  printf '%s\n' "$raw" | HS_RENDER=1 TEST_ONLY=2 change >/dev/null || return 1
- if [ "$1" = direct ]; then
-  # Direct has no SOCKS server. Keep the same DNS rules, including FakeIP.
-  awk '
+ if [ "$1" = direct ] || [ "$1" = vpn ]; then
+  vpn_bind=
+  if [ "$1" = vpn ]; then
+   idx=$(hs_vpn_index "$VPN_IF") || return 1
+   echo "$VPN_IF $idx" > "$HS/vpn-link" && hs_vpn_ready || return 1
+   vpn_bind=$VPN_IF
+  fi
+  # Preserve the DNS detour for the interface-bound outbound.
+  awk -v vpn="$vpn_bind" '
    /^ "outbounds":/ {skip=1; next}
-   skip && /^ "route":/ {print prev; prev=""; print " \"outbounds\":[{\"type\":\"direct\",\"tag\":\"proxy\"}],"; skip=0}
-   !skip && /"detour":"proxy"/ {sub(/,$/,"",prev); next}
+   skip && /^ "route":/ {
+    print prev; prev=""
+    bind=(vpn!="" ? ",\"bind_interface\":\"" vpn "\"" : "")
+    print " \"outbounds\":[{\"type\":\"direct\",\"tag\":\"proxy\"" bind "}],"
+    skip=0
+   }
+   !skip && vpn=="" && /"detour":"proxy"/ {sub(/,$/,"",prev); next}
    !skip {if(prev!="") {print prev} prev=$0}
    END {print prev}
   ' "$CFG.new" > "$CFG" || return 1
@@ -1501,7 +1531,7 @@ hs_release(){
   rm -f "$HS/route"
  fi
  if [ "$1" = keep ]; then
-  rm -f "$HS"/*.pid "$HS"/*.json "$HS"/*.new "$HS/ports" "$HS/clients"
+  rm -f "$HS"/*.pid "$HS"/*.json "$HS"/*.new "$HS/ports" "$HS/clients" "$HS/vpn-link"
   return 0
  fi
  hs_unhook ip6tables filter INPUT ASH_DNS6 || return 1
@@ -1571,6 +1601,7 @@ hs_totals(){
 }
 hs_read(){
  echo HS_V1
+ echo HS_VPN_SUPPORTED
  hs_policy | sed 's/^/RULE /'
  if [ ! -d "$HS" ]; then
   echo HS_OFF
@@ -1581,7 +1612,7 @@ hs_read(){
  if hs_stale || [ ! -s "$HS/token" ] || ! hs_hooks; then echo HS_REPAIR; return 0; fi
  if [ "$(hs_interfaces)" != "$HI" ] || [ "$(settings get global tether_offload_disabled)" != 1 ]; then echo HS_CHANGED; else echo HS_ON; fi
  while read -r key p; do
-  if ! hs_alive "$key"; then echo "DOWN $key"; fi
+  if ! hs_ready "$key"; then echo "DOWN $key"; fi
  done < "$HS/engines"
  [ ! -f "$HS/failed" ] || sed 's/^/DOWN /' "$HS/failed"
  {
@@ -1606,11 +1637,11 @@ hs_update_ports(){
   direct_port=$(awk '$1=="direct"{print $2}' "$HS/engines")
  fi
  while read -r key p; do
-  if hs_alive "$key"; then echo "$key $p"
-  elif [ -n "$direct_port" ]; then echo "$key $direct_port"; fi
+  if hs_ready "$key"; then echo "$key $p"
+  elif [ "$key" != vpn ] && [ -n "$direct_port" ]; then echo "$key $direct_port"; fi
  done < "$HS/engines" > "$HS/candidate" || return 1
  if [ -n "$direct_port" ]; then
-  while read -r key; do echo "$key $direct_port"; done < "$HS/failed" >> "$HS/candidate"
+  while read -r key; do if [ "$key" != vpn ]; then echo "$key $direct_port"; fi; done < "$HS/failed" >> "$HS/candidate"
  fi
  if [ ! -f "$HS/ports" ] || [ "$(cat "$HS/candidate")" != "$(cat "$HS/ports")" ]; then
   hs_hold && mv "$HS/candidate" "$HS/ports" && hs_rules &&
@@ -1717,7 +1748,7 @@ fi
 routing_load "$BASE" || exit 1
 
 case "${1:-menu}" in
- hs-start) hs_apply start;;
+ hs-start) VPN_IF="$2"; hs_apply start;;
  hs-save) hs_apply save;;
  hs-stop) hs_release stop;;
  hs-tick) hs_tick "$2";;

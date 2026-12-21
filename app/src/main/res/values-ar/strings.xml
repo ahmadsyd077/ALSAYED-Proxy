@@ -298,4 +298,13 @@
     <string name="profile_timing">%1$d مللي ثانية</string>
     <string name="profile_retest">إعادة اختبار الاتصال</string>
     <string name="hs_waiting">لم يُكتشف جهاز بعد. افتح موقعًا على الجهاز المتصل ثم اضغط تحديث.</string>
+    <string name="pick_profile">اختر بروفايلًا</string>
+    <string name="chosen_profile">البروفايل المحدد</string>
+    <string name="next_profile">للاتصال التالي</string>
+    <string name="phone_vpn">VPN الهاتف</string>
+    <string name="vpn_hint">استخدام VPN النشط من تطبيق آخر. يُحظر الاتصال إذا توقّف النفق.</string>
+    <string name="vpn_off">مسار VPN محظور. شغّل VPN يدعم IPv4 على الهاتف ثم أعد تشغيل توجيه نقطة البث.</string>
+    <string name="vpn_update">حدّث المحرك من الإعدادات لاستخدام VPN الهاتف.</string>
+    <string name="route_clear">إلغاء التحديد</string>
+    <string name="route_auto_hint">عند عدم التحديد يتبع الجهاز المسار الافتراضي.</string>
 </resources>

@@ -42,7 +42,7 @@ case "${ACTION:-}" in
  noip) echo 'ASPT_TIME=0.120'; exit 0;;
  rotate) printf 'ip=203.0.113.20\nloc=DE\nASPT_TIME=0.250100\n'; exit 0;;
 esac
-printf 'ip=203.0.113.10\nloc=US\nASPT_TIME=0.083900\n'
+printf 'ip=203.0.113.10\nloc=US\nASPT_TCP=0.024000\nASPT_TIME=0.083900\n'
 MOCK
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH"
@@ -61,6 +61,7 @@ reject() {
 run active-test "$b"
 expect "ACTIVE_PROFILE=$a"
 expect "PROFILE_NAME=A"
+expect 'TCP_MS=24'
 expect 'LATENCY_MS=84'
 expect 'EXIT_IP=203.0.113.10'
 expect 'EXIT_COUNTRY=US'

@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -104,7 +103,7 @@ private fun RouteIcon(route: String) {
     when (route) {
         "block" -> NetworkBadge(Icons.Rounded.Block, colors.error)
         "direct" -> NetworkBadge(Icons.Rounded.Public)
-        "inherit" -> NetworkBadge(Icons.AutoMirrored.Rounded.AltRoute)
+        "vpn" -> NetworkBadge(Icons.Rounded.VpnLock)
         else -> NetworkBadge(Icons.Rounded.Dns)
     }
 }
@@ -149,7 +148,7 @@ private fun ClientCard(mac: String, traffic: DeviceTraffic?, label: String, bloc
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RouteSheet(target: String, selected: String, choices: Map<String, String>,
+private fun RouteSheet(target: String, selected: String?, choices: Map<String, String>,
                        dismiss: () -> Unit, choose: (String) -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = state, containerColor = colors.surface) {
@@ -159,15 +158,29 @@ private fun RouteSheet(target: String, selected: String, choices: Map<String, St
                 else stringResource(R.string.dashboard_device_label, "\u2066$target\u2069"),
                 color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
         }
+        if (target != "default") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.route_auto_hint), Modifier.weight(1f),
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (selected != null) TextButton(onClick = { choose("inherit") }) {
+                    Text(stringResource(R.string.route_clear))
+                }
+            }
+        }
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 20.dp)) {
             items(choices.keys.toList(), key = { it }) { route ->
                 val picked = selected == route
                 Row(Modifier.fillMaxWidth().background(if (picked) colors.primary.copy(alpha = .08f) else Color.Transparent)
-                    .clickable(role = Role.RadioButton) { choose(route) }
+                    .clickable(role = Role.RadioButton) {
+                        choose(if (picked && target != "default") "inherit" else route)
+                    }
                     .padding(horizontal = 22.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     RouteIcon(route)
-                    Text(choices.getValue(route), Modifier.weight(1f).padding(horizontal = 12.dp),
-                        fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(choices.getValue(route), fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium)
+                        if (route == "vpn") Text(stringResource(R.string.vpn_hint),
+                            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
                     RadioButton(selected = picked, onClick = null)
                 }
             }
@@ -181,7 +194,7 @@ private fun RouteSheet(target: String, selected: String, choices: Map<String, St
 
 @Composable
 internal fun HotspotDashboard(
-    state: String, profiles: List<ProxyEntry>, clients: Map<String, DeviceTraffic?>,
+    state: String, vpnSupported: Boolean, profiles: List<ProxyEntry>, clients: Map<String, DeviceTraffic?>,
     draft: Map<String, String>, protection: Boolean, appliedProtection: Boolean, down: Set<String>,
     dirty: Boolean, busy: Boolean, stale: Boolean, onRoute: (String, String) -> Unit,
     onProtect: (Boolean) -> Unit, onAction: (String) -> Unit, onUndo: () -> Unit,
@@ -193,12 +206,14 @@ internal fun HotspotDashboard(
     var picker by remember { mutableStateOf<String?>(null) }
     var savedOpen by rememberSaveable { mutableStateOf(false) }
     val options = linkedMapOf("block" to stringResource(R.string.hs_block), "direct" to stringResource(R.string.direct))
+    options["vpn"] = stringResource(R.string.phone_vpn)
     profiles.forEach { options[it.id] = it.name }
     val missing = draft.values.any { it !in options }
     val missingLabel = stringResource(R.string.hs_missing)
     val default = draft.getValue("default")
     val defaultLabel = options[default] ?: missingLabel
-    val assigned = linkedMapOf("inherit" to stringResource(R.string.dashboard_inherit, defaultLabel)) + options
+    val needsUpdate = !vpnSupported && "vpn" in draft.values
+    val otherFailures = down - "vpn"
     val saved = (draft.keys - "default" - clients.keys).sorted()
     val current = clients.keys.sorted()
     val pending = dirty && ready
@@ -212,9 +227,12 @@ internal fun HotspotDashboard(
             if (stale) item("stale") {
                 Text(stringResource(R.string.dashboard_unreadable), color = cs.error)
             }
-            if (down.isNotEmpty()) item("down") {
+            if ("vpn" in down) item("vpn_down") {
+                Text(stringResource(R.string.vpn_off), color = cs.error)
+            }
+            if (otherFailures.isNotEmpty()) item("down") {
                 Text(stringResource(if (appliedProtection) R.string.hs_down else R.string.hs_fallback) +
-                    " " + down.joinToString { options[it] ?: missingLabel }, color = cs.error)
+                    " " + otherFailures.joinToString { options[it] ?: missingLabel }, color = cs.error)
             }
             if (state == "legacy") item("setup") {
                 Button(onClick = onSettings, modifier = Modifier.fillMaxWidth(), shape = buttonShape) {
@@ -275,9 +293,9 @@ internal fun HotspotDashboard(
                     }
                 }
                 items(current, key = { it }) { mac ->
-                    val route = draft[mac] ?: "inherit"
-                    ClientCard(mac, clients[mac], assigned[route] ?: missingLabel,
-                        (draft[mac] ?: default) == "block", editable) { picker = mac }
+                    val route = draft[mac] ?: default
+                    ClientCard(mac, clients[mac], options[route] ?: missingLabel,
+                        route == "block", editable) { picker = mac }
                 }
                 if (saved.isNotEmpty()) item("saved") {
                     Row(Modifier.fillMaxWidth().clickable { savedOpen = !savedOpen }.heightIn(min = 48.dp),
@@ -296,6 +314,7 @@ internal fun HotspotDashboard(
         if (managed || ready || state == "legacy") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (needsUpdate) Text(stringResource(R.string.vpn_update), color = cs.error)
                 if (missing && ready) Text(stringResource(R.string.dashboard_missing),
                     style = MaterialTheme.typography.bodySmall, color = cs.error)
                 if (pending) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -312,7 +331,7 @@ internal fun HotspotDashboard(
                             Text(stringResource(R.string.dashboard_stop))
                         }
                     } else if (pending) {
-                        OutlinedButton(onClick = { onAction("save") }, enabled = editable && !missing,
+                        OutlinedButton(onClick = { onAction("save") }, enabled = editable && !missing && !needsUpdate,
                             modifier = Modifier.weight(1f).heightIn(min = 50.dp), shape = buttonShape,
                             contentPadding = PaddingValues(10.dp)) { Text(stringResource(R.string.dashboard_save)) }
                     }
@@ -322,7 +341,7 @@ internal fun HotspotDashboard(
                             Text(stringResource(R.string.dashboard_retry))
                         }
                     } else if (ready && (!managed || dirty || down.isNotEmpty())) {
-                        Button(onClick = { onAction("start") }, enabled = editable && !missing,
+                        Button(onClick = { onAction("start") }, enabled = editable && !missing && !needsUpdate,
                             modifier = Modifier.weight(1.35f).heightIn(min = 50.dp), shape = buttonShape,
                             contentPadding = PaddingValues(10.dp)) {
                             Text(stringResource(when {
@@ -337,8 +356,7 @@ internal fun HotspotDashboard(
         }
     }
     picker?.let { target ->
-        if (editable) RouteSheet(target, draft[target] ?: "inherit",
-            if (target == "default") options else assigned, { picker = null }) { next ->
+        if (editable) RouteSheet(target, draft[target], options, { picker = null }) { next ->
             picker = null
             onRoute(target, next)
         }

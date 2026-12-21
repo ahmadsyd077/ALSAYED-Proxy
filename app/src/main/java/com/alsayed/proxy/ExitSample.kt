@@ -12,7 +12,8 @@ internal data class ExitSample(
     val measuredAt: Long,
     val profileId: String?,
     val profileName: String?,
-    val sessionKey: String?
+    val sessionKey: String?,
+    val tcpMs: Long? = null
 ) {
     fun location(locale: Locale): String? {
         val code = countryCode ?: return null
@@ -38,7 +39,8 @@ internal data class ExitSample(
             val id = field("ACTIVE_PROFILE")?.takeIf { it.matches(Regex("[0-9a-f]{24}")) }
             val name = field("PROFILE_NAME")?.takeIf { id != null && it.matches(Regex("[a-zA-Z0-9._ -]{1,64}")) }
             val session = field("SAMPLE_SESSION")?.takeIf { it.matches(Regex("[0-9]+:[0-9]+")) }
-            return ExitSample(ip, code, ms, System.currentTimeMillis(), id, name, session)
+            return ExitSample(ip, code, ms, System.currentTimeMillis(), id, name, session,
+                field("TCP_MS")?.toLongOrNull()?.takeIf { it in 0L..ms })
         }
     }
 }
