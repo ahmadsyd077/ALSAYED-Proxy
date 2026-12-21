@@ -503,7 +503,9 @@ class StudioActivity : ComponentActivity() {
             }
             val lines = result.output.lines()
             if (!result.ok || "HS_V1" !in lines) {
-                if (hotspotState == "loading" || hotspotState == "legacy") hotspotState = "legacy"
+                hsClients = emptyMap()
+                hsBytes = emptyMap()
+                if ("HS_V1" !in lines && hotspotState in listOf("loading", "legacy")) hotspotState = "legacy"
                 else hsStale = true
                 return@tether
             }

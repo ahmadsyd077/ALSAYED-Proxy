@@ -271,23 +271,25 @@ internal fun HotspotDashboard(
                         }
                     }
                 }
+            }
+            if (ready || state == "changed") {
                 item("clients") {
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.dashboard_devices), fontWeight = FontWeight.Bold, fontSize = 18.sp,
                             modifier = Modifier.weight(1f, fill = false))
                         Spacer(Modifier.width(9.dp))
                         Surface(shape = CircleShape, color = cs.primaryContainer) {
-                            Text(current.size.toString(), Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            Text(if (stale) "—" else current.size.toString(), Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer)
                         }
                     }
                 }
-                if (current.isEmpty()) item("none") {
+                if (!stale && current.isEmpty()) item("none") {
                     Surface(shape = panel, color = cs.surface, modifier = Modifier.fillMaxWidth(),
                         border = BorderStroke(1.dp, cs.outlineVariant)) {
                         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                             NetworkBadge(Icons.Rounded.Devices)
-                            Text(stringResource(if (managed) R.string.hs_waiting else R.string.dashboard_empty), Modifier.weight(1f).padding(start = 14.dp),
+                            Text(stringResource(R.string.dashboard_empty), Modifier.weight(1f).padding(start = 14.dp),
                                 color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         }
                     }

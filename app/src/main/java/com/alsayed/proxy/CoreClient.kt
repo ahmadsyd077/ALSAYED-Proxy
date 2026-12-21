@@ -84,8 +84,17 @@ class CoreClient(private val context: Context) {
         link.interfaceName?.takeIf { it.matches(Regex("[a-zA-Z][a-zA-Z0-9_.-]{0,14}")) }
     }.getOrNull()
 
+    private val hotspotReader by lazy {
+        context.assets.open("hotspot-read.sh").bufferedReader().use { it.readText() }
+    }
+
     fun tether(verb: String, payload: String? = null, done: (CoreReply) -> Unit) {
         require(verb in listOf("read", "start", "save", "stop"))
+        if (verb == "read") {
+            // Use the same live snapshot for the dashboard and its notification.
+            execute("sh -s", stdin = hotspotReader, seconds = 30, maxOutput = 64000, callback = done)
+            return
+        }
         val vpn = if (verb == "start" && payload?.lineSequence()?.any { it.endsWith(" vpn") } == true)
             vpnDevice() else null
         val command = "sh '$base/tool.sh' hs-$verb" + (vpn?.let { " '$it'" } ?: "")

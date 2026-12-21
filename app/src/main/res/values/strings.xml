@@ -263,8 +263,8 @@
     <string name="dashboard_on_tip">Independent of your phone proxy</string>
     <string name="dashboard_off_tip">Android manages sharing until you start routing.</string>
     <string name="dashboard_legacy">Update the core in Settings to manage your hotspot.</string>
-    <string name="dashboard_unreadable">Could not refresh. Showing the last known state.</string>
-    <string name="dashboard_devices">Detected devices</string>
+    <string name="dashboard_unreadable">Unable to verify connected devices. Refresh to try again.</string>
+    <string name="dashboard_devices">Connected devices</string>
     <string name="dashboard_previous">Saved devices</string>
     <string name="dashboard_empty">Turn on the system hotspot and connect a device. It will appear here automatically.</string>
     <string name="dashboard_default">Default route</string>

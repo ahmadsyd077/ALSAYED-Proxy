@@ -263,8 +263,8 @@
     <string name="dashboard_on_tip">يعمل بشكل مستقل عن بروكسي الهاتف</string>
     <string name="dashboard_off_tip">يدير أندرويد المشاركة حتى تشغّل التوجيه.</string>
     <string name="dashboard_legacy">حدّث المحرك من الإعدادات لإدارة نقطة البث.</string>
-    <string name="dashboard_unreadable">تعذّر التحديث. تظهر آخر حالة معروفة.</string>
-    <string name="dashboard_devices">الأجهزة المكتشفة</string>
+    <string name="dashboard_unreadable">تعذّر التحقّق من الأجهزة المتصلة. اضغط تحديث لإعادة المحاولة.</string>
+    <string name="dashboard_devices">الأجهزة المتصلة</string>
     <string name="dashboard_previous">الأجهزة المحفوظة</string>
     <string name="dashboard_empty">شغّل نقطة البث من الهاتف ووصّل جهازًا ليظهر هنا تلقائيًا.</string>
     <string name="dashboard_default">المسار الافتراضي</string>

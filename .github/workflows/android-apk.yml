@@ -61,6 +61,10 @@ jobs:
           java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.RoutingListTest
       - name: Independent tether policy and DNS tests
         run: sh tests/tether-test.sh
+      - name: Hotspot association, disconnection and saved devices
+        run: |
+          sh -n app/src/main/assets/hotspot-read.sh
+          sh tests/hotspot-presence-test.sh
       - name: Build APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Upload APK
