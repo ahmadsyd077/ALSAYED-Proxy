@@ -313,8 +313,8 @@
     <string name="mode_title">وضع الاتصال</string>
     <string name="mode_vpn">VPN</string>
     <string name="mode_inject">حقن Proxy</string>
-    <string name="mode_vpn_hint">يعمل دون روت ببروفايلات SOCKS5 مستقلة. لاستخدام بروفايل موجود، انسخ رابطه من وضع الحقن ثم الصقه هنا. توجيه نقطة البث والإعدادات المتقدمة متاحة في وضع الحقن.</string>
-    <string name="mode_root_hint">يستخدم الروت ومحرك البروكسي الحالي. اختر VPN للاتصال دون روت.</string>
+    <string name="mode_vpn_hint">يعمل VPN دون روت. البروفايلات والاختيار مشتركان بين الوضعين. توجيه نقطة البث والإعدادات المتقدمة متاحة في وضع الحقن.</string>
+    <string name="mode_root_hint">يتطلب الروت. تُطبّق تعديلات بروفايلات VPN هنا تلقائيًا، ويحتفظ كل جهاز في نقطة البث بمساره.</string>
     <string name="mode_disconnect">افصل اتصال الهاتف وأوقف توجيه نقطة البث قبل تغيير الوضع.</string>
     <string name="vpn_denied">لم يُمنح إذن VPN. اضغط اتصال للمحاولة مجددًا.</string>
     <string name="vpn_profile_failed">تعذّرت قراءة بروفايل VPN أو حفظه. تحقّق من رابط SOCKS5 وبيانات الدخول.</string>
@@ -323,4 +323,8 @@
     <string name="vpn_failed">توقّف VPN. تحقّق من البروفايل والإذن ثم أعد الاتصال.</string>
     <string name="vpn_confirm">هل تريد توجيه اتصال الهاتف عبر %1$s؟ قد يُستبدل أي VPN نشط آخر. يجب أن يدعم البروكسي UDP لعمل DNS.</string>
     <string name="vpn_transport">SOCKS5 · TCP + UDP · IPv4\nيمرّ DNS عبر النفق باستخدام 8.8.8.8.</string>
+    <string name="shared_sync_failed">تعذّرت مزامنة البروفايلات. حُفظت التعديلات لإعادة المحاولة.</string>
+    <string name="shared_switch_failed">تعذّرت مزامنة آخر تغييرات الحقن. هل تريد المتابعة بآخر قائمة محفوظة في VPN؟</string>
+    <string name="shared_bound">أزل ربط البروفايل بنقطة البث من وضع الحقن قبل حذفه.</string>
+    <string name="shared_restored">تم الاحتفاظ ببروفايل لتغيّر بياناته أو ارتباطه بنقطة البث.</string>
 </resources>

@@ -142,7 +142,7 @@ class StudioActivity : ComponentActivity() {
     private var rootConnected by mutableStateOf(false)
     private var vpnMode = false
     private val uiPrefs by lazy { getSharedPreferences("alsayed-ui", MODE_PRIVATE) }
-    private val selectionKey get() = if (vpnMode) "chosen_vpn" else "chosen_profile"
+    private val selectionKey = "shared_profile_id"
     private val connected get() = if (vpnMode) PhoneVpnService.profile.isNotEmpty() else rootConnected
     private val vpnProfiles by lazy { VpnProfiles(applicationContext) }
     private var pendingVpn = ""
@@ -177,8 +177,23 @@ class StudioActivity : ComponentActivity() {
             dialog = getString(R.string.mode_disconnect)
             return
         }
-        uiPrefs.edit().putString("connection_mode", mode).apply()
-        recreate()
+        fun switch() {
+            if (isDestroyed || isFinishing) return
+            if (connected || hotspotState in listOf("on", "changed", "repair")) {
+                dialog = getString(R.string.mode_disconnect)
+                return
+            }
+            uiPrefs.edit().putString("connection_mode", mode).apply()
+            recreate()
+        }
+        if (vpnMode || !installed) { switch(); return }
+        // Capture web edits and current hotspot references while root is available.
+        busy = true
+        syncProfiles { reply ->
+            busy = false
+            if (reply.ok) switch()
+            else ask(getString(R.string.shared_switch_failed)) { switch() }
+        }
     }
     private var installed by mutableStateOf(false)
     private var allowDirect by mutableStateOf(false)
@@ -297,7 +312,11 @@ class StudioActivity : ComponentActivity() {
             installed = true
             status = R.string.exit_ready
         }
-        chosenId = uiPrefs.getString(selectionKey, "").orEmpty()
+        if (!uiPrefs.contains(selectionKey)) {
+            val preferred = uiPrefs.getString(if (vpnMode) "chosen_vpn" else "chosen_profile", "").orEmpty()
+            val alternate = uiPrefs.getString(if (vpnMode) "chosen_profile" else "chosen_vpn", "").orEmpty()
+            selectProfile(preferred.ifBlank { alternate })
+        } else chosenId = uiPrefs.getString(selectionKey, "").orEmpty()
         allowDirect = ReconnectService.directAllowed(this)
         autoReconnect = ReconnectService.enabled(this)
         showDetails = ReconnectService.wantsDetails(this)
@@ -438,7 +457,7 @@ class StudioActivity : ComponentActivity() {
         else {
             refresh(force = returningFromWeb)
             readHotspot()
-            if (tab == 1) loadProfiles()
+            if (!vpnMode) loadProfiles()
         }
         if (returningFromWeb) { report = ""; preferredId = "" }
         returningFromWeb = false
@@ -648,9 +667,19 @@ class StudioActivity : ComponentActivity() {
         else core.profile(verb, id, payload, done)
     }
 
+    private fun syncProfiles(done: (CoreReply) -> Unit) {
+        vpnProfiles.synchronize(core) { reply, aliases, restored ->
+            if (isDestroyed) return@synchronize
+            aliases[chosenId]?.let { selectProfile(it) }
+            if (restored) android.widget.Toast.makeText(this, R.string.shared_restored,
+                android.widget.Toast.LENGTH_LONG).show()
+            done(reply)
+        }
+    }
+
     private fun loadProfiles() {
         val request = ++profileRequest
-        profile("list-modes") { r ->
+        fun display(r: CoreReply) {
             if (!r.ok && vpnMode && !isDestroyed) dialog = getString(R.string.vpn_profile_failed)
             if (r.ok && request == profileRequest && !isDestroyed) {
                 entries = r.output.lineSequence().mapNotNull { line ->
@@ -658,7 +687,27 @@ class StudioActivity : ComponentActivity() {
                     if (p.size == 4 && p[0].matches(Regex("[0-9a-f]{24}")))
                         ProxyEntry(p[0], p[1], p[2], p[3]) else null
                 }.toList()
-                if (chosenId.isNotBlank() && entries.none { it.id == chosenId }) selectProfile("")
+                if (chosenId.isNotBlank() && entries.none { it.id == chosenId } &&
+                    (!vpnMode || uiPrefs.getBoolean("catalog_loaded", false) ||
+                        uiPrefs.getString("chosen_profile", "") != chosenId)) selectProfile("")
+            }
+        }
+        if (vpnMode) { profile("list-modes", done = ::display); return }
+        syncProfiles { response ->
+            if (response.ok) {
+                uiPrefs.edit().putBoolean("catalog_loaded", true).apply()
+                display(response)
+            } else if (request == profileRequest) {
+                // An unavailable core or a truncated snapshot must not clear the encrypted store.
+                core.profile("list-modes") { fallback ->
+                    if (fallback.ok && request == profileRequest && !isDestroyed) {
+                        android.widget.Toast.makeText(this, R.string.shared_sync_failed,
+                            android.widget.Toast.LENGTH_LONG).show()
+                        display(fallback)
+                    } else if (!isDestroyed && request == profileRequest) {
+                        vpnProfiles.command("list-modes", "", null, ::display)
+                    }
+                }
             }
         }
     }
@@ -726,7 +775,8 @@ class StudioActivity : ComponentActivity() {
             if (r.ok && r.output.contains("PROFILE_SAVED")) {
                 form = false
                 editing = null
-                if (vpnMode && id.isEmpty()) selectProfile(r.output.substringAfter("PROFILE_SAVED "))
+                if (id.isEmpty()) r.output.lineSequence().firstOrNull { it.startsWith("PROFILE_SAVED ") }
+                    ?.substringAfter(' ')?.takeIf { it.matches(Regex("[0-9a-f]{24}")) }?.let { selectProfile(it) }
                 measurements.remove(id)
                 manualChecks.remove(id)
                 loadProfiles()

@@ -122,7 +122,7 @@ class CoreClient(private val context: Context) {
     }
 
     fun profile(verb: String, id: String = "", payload: String? = null, done: (CoreReply) -> Unit) {
-        if (verb !in listOf("list", "save", "connect", "delete", "test", "active-test", "duplicate", "export-link", "list-modes") ||
+        if (verb !in listOf("list", "save", "connect", "delete", "test", "active-test", "duplicate", "export-link", "list-modes", "shared-read", "shared-apply") ||
             (id.isNotEmpty() && !id.matches(Regex("[0-9a-f]{24}")))) {
             done(CoreReply(false, "Invalid profile request"))
             return
@@ -132,7 +132,8 @@ class CoreClient(private val context: Context) {
             return
         }
         execute("sh '" + path + "' " + verb + if (id.isEmpty()) "" else " " + id,
-            stdin = payload, seconds = if (verb == "connect") 150 else 45, callback = done)
+            stdin = payload, seconds = if (verb == "connect") 150 else 45,
+            maxOutput = if (verb.startsWith("shared-")) 2_000_000 else 24000, callback = done)
     }
 
     fun install(done: (CoreReply) -> Unit) {

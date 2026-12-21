@@ -50,7 +50,93 @@ matching_profile() {
  done
  if [ "$match" != ambiguous ]; then printf '%s' "$match"; fi
 }
+# Internal sync protocol. Only pass it through private process pipes.
+# No addresses, credentials or complete rows on error paths.
+shared_read() {
+ echo SHARED_V1
+ [ -f "$P/.catalog-v1" ] || echo FRESH
+ for file in "$P"/*.profile; do
+  [ -f "$file" ] || continue
+  [ ! -L "$file" ] || exit 1
+  id=$(basename "$file" .profile)
+  valid_id "$id" || exit 1
+  awk -v key="$id" '
+   NR==1 {name=$0}
+   NR==2 {addr=$0}
+   NR==3 {mode=$0}
+   END {
+    if (NR<2 || NR>3 || length(name)>64 || length(addr)>550 ||
+        name~/[^a-zA-Z0-9._ -]/ || addr~/[^a-zA-Z0-9._@%+=:\/-]/) exit 1
+    if (!length(mode)) mode="both"
+    if (mode!~/^(both|tcp|udp|uot)$/) exit 1
+    print "ROW|" key "|" mode "|" name "|" addr
+   }' "$file" || exit 1
+ done
+ if [ -f "$B/tether-policy" ]; then
+  awk 'length($2)==24 && $2~/^[a-f0-9]+$/ && !seen[$2]++ {print "BOUND|" $2}' "$B/tether-policy" || exit 1
+ fi
+ echo END_SHARED
+}
+shared_apply() {
+ # Validate and stage the full batch before any live file changes.
+ tmp=$(mktemp -d "$P/.sync.XXXXXX") || exit 1
+ trap 'rm -rf "$tmp"' EXIT
+ finished=0
+ while IFS='|' read -r op id a b c d extra; do
+  [ "$finished" = 0 ] && [ -z "$extra" ] || exit 1
+  if [ "$op" = END_SYNC ]; then finished=1; continue; fi
+  valid_id "$id" || exit 1
+  file="$P/$id.profile"
+  [ ! -L "$file" ] && [ ! -e "$tmp/$id" ] || exit 1
+  : > "$tmp/$id"
+  mode=both
+  case "$op" in
+   NEW) [ ! -e "$file" ] || exit 1; name=$a; raw=$b;;
+   EDIT|DEL)
+    [ -f "$file" ] && [ "$a" = "$(sed -n '1p' "$file")" ] && [ "$b" = "$(sed -n '2p' "$file")" ] || exit 1
+    if [ -f "$B/tether-policy" ] && grep -q " $id$" "$B/tether-policy"; then
+     [ "$op" != DEL ] && [ ! -d "$B/tether-run" ] || exit 1
+    fi
+    if [ "$op" = DEL ]; then
+     [ ! -f "$B/active" ] && [ ! -e "$B/transition" ] || exit 1
+     echo "$id" >> "$tmp/deletes"
+     continue
+    fi
+    mode=$(sed -n '3p' "$file")
+    case "$mode" in '') mode=both;; both|tcp|udp|uot) ;; *) exit 1;; esac
+    name=$c; raw=$d;;
+   *) exit 1;;
+  esac
+  printf '%s\n%s\n' "$name" "$raw" | awk '
+   NR==1 {if(!length($0)||length($0)>64||/[^a-zA-Z0-9._ -]/)exit 1}
+   NR==2 {
+    if(length($0)>550 || /[^a-zA-Z0-9._@%+=:\/-]/)exit 1
+    n=split($0,v,":")
+    if(n!=2 && (n<4 || !length(v[3]) || (n==4 && !length(v[4]))))exit 1
+    if(v[2]!~/^[1-9][0-9]*$/ || v[2]>65535 || split(v[1],ip,".")!=4)exit 1
+    for(i=1;i<=4;i++) if(ip[i]!~/^(0|[1-9][0-9]?[0-9]?)$/ || ip[i]>255)exit 1
+   }
+   END{if(NR!=2)exit 1}' || exit 1
+  printf '%s\n%s\n%s\n' "$name" "$raw" "$mode" > "$tmp/$id.profile"
+ done
+ [ "$finished" = 1 ] || exit 1
+ for file in "$tmp"/*.profile; do
+  [ -f "$file" ] || continue
+  mv -f "$file" "$P/"
+ done
+ if [ -f "$tmp/deletes" ]; then
+  while read -r id; do rm -f "$P/$id.profile"; done < "$tmp/deletes"
+ fi
+ : > "$P/.catalog-v1"
+ shared_read
+}
 case "${1:-}" in
+ shared-read) shared_read;;
+ shared-apply)
+  if [ "${3:-}" != locked ]; then
+   exec "$B/bin/busybox" flock -n "$B/operation.lock" /system/bin/sh "$0" shared-apply - locked
+  fi
+  shared_apply;;
  list|list-modes)
   for f in "$P"/*.profile; do
    [ -f "$f" ] || continue
@@ -117,7 +203,7 @@ case "${1:-}" in
   printf '%s\n%s\n%s\n' "$name" "$raw" "${mode:-both}" > "$tmp"
   chmod 600 "$tmp"
   mv -f "$tmp" "$P/$id.profile"
-  echo "PROFILE_SAVED";;
+  echo "PROFILE_SAVED $id";;
  duplicate)
   id=${2:-}
   valid_id "$id" || exit 1

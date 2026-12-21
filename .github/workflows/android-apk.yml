@@ -65,6 +65,11 @@ jobs:
         run: |
           sh -n app/src/main/assets/hotspot-read.sh
           sh tests/hotspot-presence-test.sh
+      - name: Shared profiles and selection migration
+        run: |
+          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/{ProfileLink,ProfileMerge}.java tests/ProfileMergeTest.java
+          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.ProfileMergeTest
+          sh tests/profile-sync-test.sh
       - name: VPN configuration tests
         run: |
           javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/{ProfileLink,TunnelConfig}.java tests/TunnelConfigTest.java
