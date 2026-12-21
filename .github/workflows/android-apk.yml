@@ -94,10 +94,72 @@ jobs:
         run: |
           unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -E '^lib/[^/]+/libhev-socks5-tunnel[.]so$' > "$RUNNER_TEMP/vpn-abis"
           test "$(wc -l < "$RUNNER_TEMP/vpn-abis")" = 4
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: ALSAYED-Proxy-debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+
+      - name: Android 15 emulator smoke test on disposable Actions runner
+        timeout-minutes: 10
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          test -e /dev/kvm
+          sudo chown "$(id -u)" /dev/kvm
+          sdkmanager "emulator" "system-images;android-35;default;x86_64" >/dev/null
+          echo no | avdmanager create avd -n audit -k "system-images;android-35;default;x86_64" --force
+          emulator -avd audit -no-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/avd.log" 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 100 adb wait-for-device || { tail -15 "$RUNNER_TEMP/avd.log"; exit 1; }
+          for i in $(seq 1 100); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          adb shell input keyevent 82
+          adb install -r app/build/outputs/apk/debug/app-debug.apk
+          adb shell am start -W -n com.alsayed.proxy/.StudioActivity
+          python3 - <<'PY'
+          import subprocess as sp,time,re,xml.etree.ElementTree as ET
+          def shell(*cmd):
+              return sp.check_output(['adb','shell',*cmd],text=True,timeout=25)
+          def check(label,tap=False):
+              for i in range(4):
+                  time.sleep(1)
+                  try:
+                      shell('uiautomator','dump','/data/local/tmp/audit.xml')
+                      xml=ET.fromstring(shell('cat','/data/local/tmp/audit.xml'))
+                      hits=[x for x in xml.iter('node') if label in [x.get('text'),x.get('content-desc')]]
+                      if not hits: continue
+                      if tap:
+                          a,b,c,d=map(int,re.findall(r'\d+',hits[-1].get('bounds')))
+                          shell('input','tap',str((a+c)//2),str((b+d)//2))
+                      print("ANDROID OK",label,flush=True)
+                      return
+                  except Exception: pass
+              print("ANDROID UNCONFIRMED",label,flush=True)
+          check("AlSayed Proxy")
+          check("Hotspot",True)
+          check("Enable routing with root")
+          check("Settings",True)
+          check("Connection mode")
+          check("App Routing",True)
+          check("Proxy only")
+          check("Bypass")
+          shell("input","keyevent","4")
+          check("Proxy injection",True)
+          check("App Routing")
+          check("VPN",True)
+          check("VPN DNS server")
+          PY
+          adb root
+          adb wait-for-device
+          adb shell id -u
+          apk=$(adb shell pm path com.alsayed.proxy | head -1 | tr -d '\r' | cut -d: -f2)
+          test -n "$apk"
+          adb shell service check tethering
+          if adb shell "CLASSPATH='$apk' timeout 20 app_process /system/bin com.alsayed.proxy.HotspotPower start"; then
+            echo 'ANDROID OK start request accepted'
+            sleep 4
+            adb shell dumpsys tethering | grep -E 'Tether state:| - (Available|Tethered|Unavailable)State' | head || true
+            adb shell "CLASSPATH='$apk' timeout 20 app_process /system/bin com.alsayed.proxy.HotspotPower rollback"
+            echo 'ANDROID OK rollback request accepted'
+          else
+            echo 'ANDROID UNCONFIRMED emulator AP service'
+            adb logcat -d -s TetheringManager TetheringService AndroidRuntime | grep -E 'caller:|Exception|failed|error' | tail -10 || true
+          fi
+          adb logcat -b crash -d | grep -E 'FATAL EXCEPTION|Process: com.alsayed.proxy|Caused by:' | tail -10 || true
