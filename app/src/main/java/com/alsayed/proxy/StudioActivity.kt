@@ -718,7 +718,11 @@ class StudioActivity : ComponentActivity() {
         hsRevision++
         core.tether(verb, payload) { result ->
             busy = false
-            if (result.ok) {
+            if ("HS_AUTO_CLEANUP" in result.output || "HS_AUTO_CHECK" in result.output) {
+                ask(getString(R.string.hs_auto_check)) { openTetherSettings() }
+            } else if ("HS_AUTO_UNAVAILABLE" in result.output) {
+                ask(getString(R.string.hs_auto_manual)) { openTetherSettings() }
+            } else if (result.ok) {
                 if (verb == "stop") HotspotNoticeService.dismiss(this)
                 if (verb != "stop") {
                     hsDirty = false

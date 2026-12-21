@@ -88,6 +88,12 @@ class CoreClient(private val context: Context) {
         context.assets.open("hotspot-read.sh").bufferedReader().use { it.readText() }
     }
 
+    private val hotspotStarter by lazy {
+        context.assets.open("hotspot-start.sh").bufferedReader().use { it.readText() }
+    }
+
+    private fun quoteShell(arg: String) = "'" + arg.replace("'", "'\\''") + "'"
+
     fun tether(verb: String, payload: String? = null, done: (CoreReply) -> Unit) {
         require(verb in listOf("read", "inspect", "start", "save", "stop"))
         if (verb == "read" || verb == "inspect") {
@@ -98,8 +104,11 @@ class CoreClient(private val context: Context) {
         val vpn = if (verb == "start" && payload?.lineSequence()?.any { it.endsWith(" vpn") } == true)
             if (PhoneVpnService.profile.isNotEmpty()) PhoneVpnService.activeInterface else vpnDevice()
         else null
-        val command = "sh '$base/tool.sh' hs-$verb" + (vpn?.let { " '$it'" } ?: "")
-        execute(command, stdin = payload, seconds = if (verb == "start") 240 else 30, callback = done)
+        val command = if (verb == "start") {
+            "sh -c " + quoteShell(hotspotStarter) + " hs-start " +
+                quoteShell(context.applicationInfo.sourceDir) + " " + quoteShell(vpn.orEmpty())
+        } else "sh '$base/tool.sh' hs-$verb"
+        execute(command, stdin = payload, seconds = if (verb == "start") 300 else 30, callback = done)
     }
 
     fun action(verb: String, done: (CoreReply) -> Unit) {

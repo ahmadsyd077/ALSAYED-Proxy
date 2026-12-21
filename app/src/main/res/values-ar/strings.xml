@@ -240,7 +240,7 @@
     <string name="hs_default">الافتراضي للأجهزة الجديدة</string>
     <string name="hs_protect">حماية نقطة البث عند الفشل</string>
     <string name="hs_warn">إذا توقف محرك بروفايل فقد تتصل أجهزته بعنوان شبكتك الحقيقي. هل تسمح بالاتصال المباشر عند الفشل؟</string>
-    <string name="hs_note">شغّل نقطة البث من إعدادات الهاتف أولًا. يتبع كل جهاز المسار الافتراضي ما لم تختر له مسارًا خاصًا. إذا تغيّر عنوان MAC يُعامل الجهاز كجهاز جديد.\n\nإعدادات DNS موحّدة. يشمل التوجيه TCP وUDP عبر IPv4 ويحجب تمرير IPv6. تطبيق التغييرات يعيد تشغيل جلسات البث ويصفّر العدّادات.</string>
+    <string name="hs_note">يُشغّل بدء التوجيه نقطة البث تلقائيًا إذا كانت متوقفة. يتبع كل جهاز المسار الافتراضي ما لم تختر له مسارًا خاصًا. إذا تغيّر عنوان MAC يُعامل الجهاز كجهاز جديد.\n\nإعدادات DNS موحّدة. يشمل التوجيه TCP وUDP عبر IPv4 ويحجب تمرير IPv6. تطبيق التغييرات يعيد تشغيل جلسات البث ويصفّر العدّادات.</string>
     <string name="hs_empty">لم يظهر أي جهاز بعد</string>
     <string name="hs_inherit">اتّباع الافتراضي</string>
     <string name="hs_saved">محفوظ</string>
@@ -266,7 +266,7 @@
     <string name="dashboard_unreadable">تعذّر التحقّق من الأجهزة المتصلة. اضغط تحديث لإعادة المحاولة.</string>
     <string name="dashboard_devices">الأجهزة المتصلة</string>
     <string name="dashboard_previous">الأجهزة المحفوظة</string>
-    <string name="dashboard_empty">شغّل نقطة البث من الهاتف ووصّل جهازًا ليظهر هنا تلقائيًا.</string>
+    <string name="dashboard_empty">عند بدء التوجيه ستعمل نقطة البث تلقائيًا. وصّل جهازًا ليظهر هنا.</string>
     <string name="dashboard_default">المسار الافتراضي</string>
     <string name="dashboard_kill">الحماية عند الفشل</string>
     <string name="dashboard_kill_hint">حظر اتصال الأجهزة عند توقّف محرك بروفايلها.</string>
@@ -349,4 +349,6 @@
     <string name="hs_compare">فحص الأجهزة المتصلة</string>
     <string name="hs_compare_result">آخر فحص · التطبيق %1$d  ·  أندرويد %2$s</string>
     <string name="hs_last_seen">الأجهزة في آخر فحص ناجح</string>
+    <string name="hs_auto_manual">تعذّر تشغيل نقطة البث تلقائيًا. هل تريد فتح إعدادات أندرويد لتشغيلها يدويًا ثم إعادة محاولة التوجيه؟</string>
+    <string name="hs_auto_check">تعذّر تأكيد إنهاء خطوات التشغيل. تحقّق من حالة البث والتوجيه قبل إعادة المحاولة. هل تريد فتح إعدادات أندرويد؟</string>
 </resources>

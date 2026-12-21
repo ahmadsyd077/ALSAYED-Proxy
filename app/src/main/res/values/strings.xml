@@ -240,7 +240,7 @@
     <string name="hs_default">Default for new devices</string>
     <string name="hs_protect">Hotspot kill switch</string>
     <string name="hs_warn">If a proxy engine stops, affected devices may use your real network address. Allow direct fallback?</string>
-    <string name="hs_note">Turn on the system hotspot first. Devices follow the default route unless you choose another. A changed MAC address counts as a new device.\n\nDNS settings are shared. Routing covers IPv4 TCP and UDP and blocks IPv6 forwarding. Applying changes restarts hotspot sessions and resets counters.</string>
+    <string name="hs_note">Starting routing turns on the hotspot if needed. Devices follow the default route unless you choose another. A changed MAC address counts as a new device.\n\nDNS settings are shared. Routing covers IPv4 TCP and UDP and blocks IPv6 forwarding. Applying changes restarts hotspot sessions and resets counters.</string>
     <string name="hs_empty">No devices detected yet</string>
     <string name="hs_inherit">Use default</string>
     <string name="hs_saved">Saved</string>
@@ -266,7 +266,7 @@
     <string name="dashboard_unreadable">Unable to verify connected devices. Refresh to try again.</string>
     <string name="dashboard_devices">Connected devices</string>
     <string name="dashboard_previous">Saved devices</string>
-    <string name="dashboard_empty">Turn on the system hotspot and connect a device. It will appear here automatically.</string>
+    <string name="dashboard_empty">Starting routing also turns on your phone hotspot. Connect a device to see it here.</string>
     <string name="dashboard_default">Default route</string>
     <string name="dashboard_kill">Kill switch</string>
     <string name="dashboard_kill_hint">Block devices if their proxy engine stops.</string>
@@ -349,4 +349,6 @@
     <string name="hs_compare">Check connected devices</string>
     <string name="hs_compare_result">Last check · App %1$d  ·  Android %2$s</string>
     <string name="hs_last_seen">Last known devices</string>
+    <string name="hs_auto_manual">Automatic start was unavailable. Open Android settings, enable the hotspot and retry routing?</string>
+    <string name="hs_auto_check">Could not confirm hotspot cleanup. Check the hotspot and routing status before retrying. Open Android settings?</string>
 </resources>

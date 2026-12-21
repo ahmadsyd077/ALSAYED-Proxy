@@ -147,3 +147,5 @@ echo 'wlan2 - TetheredState' > "$T/links"
 rm "$T/stations" "$T/neigh"
 if sh -s < "$T/read" > "$T/result" || grep -q HS_END "$T/result"; then exit 1; fi
 echo 'PASS: USB and AP together, changed and repair states, failed reads distinct from zero'
+
+sh tests/hotspot-start-test.sh
