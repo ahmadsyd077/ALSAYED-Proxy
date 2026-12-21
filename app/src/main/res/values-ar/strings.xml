@@ -111,7 +111,7 @@
     <string name="rc_no_direct">لن يتحوّل التطبيق تلقائيًا إلى اتصال مباشر.</string>
     <string name="notice_app">AlSayed Proxy</string>
     <string name="notice_title">إشعارات الاتصال</string>
-    <string name="notice_desc">عرض البروفايل وعنوان الخروج والدولة ومدة الاتصال وزمن الاستجابة.</string>
+    <string name="notice_desc">عرض تفاصيل البروكسي وإشعار مستقل لحالة توجيه نقطة البث.</string>
     <string name="notice_permission">السماح بالإشعارات من إعدادات النظام</string>
     <string name="notice_minimal">يستمر إشعار الخدمة المختصر ما دامت إعادة الاتصال التلقائي مفعّلة.</string>
     <string name="notice_open">فتح التطبيق</string>
@@ -307,4 +307,7 @@
     <string name="vpn_update">حدّث المحرك من الإعدادات لاستخدام VPN الهاتف.</string>
     <string name="route_clear">إلغاء التحديد</string>
     <string name="route_auto_hint">عند عدم التحديد يتبع الجهاز المسار الافتراضي.</string>
+    <string name="hs_notice_title">توجيه نقطة البث</string>
+    <string name="hs_notice_count">عدد الأجهزة · %1$d</string>
+    <string name="hs_notice_blocked">مسار VPN محظور</string>
 </resources>

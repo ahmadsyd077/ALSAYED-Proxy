@@ -111,7 +111,7 @@
     <string name="rc_no_direct">No automatic switch to a direct connection.</string>
     <string name="notice_app">AlSayed Proxy</string>
     <string name="notice_title">Connection notifications</string>
-    <string name="notice_desc">Show profile, exit IP, location, connection time and HTTPS latency.</string>
+    <string name="notice_desc">Show proxy details and a separate status for hotspot routing.</string>
     <string name="notice_permission">Allow notifications in Android settings</string>
     <string name="notice_minimal">Auto reconnect keeps a basic service notification.</string>
     <string name="notice_open">Open app</string>
@@ -307,4 +307,7 @@
     <string name="vpn_update">Update the core in Settings to use the phone VPN.</string>
     <string name="route_clear">Clear selection</string>
     <string name="route_auto_hint">No selection uses the default route.</string>
+    <string name="hs_notice_title">Hotspot routing</string>
+    <string name="hs_notice_count">Devices · %1$d</string>
+    <string name="hs_notice_blocked">VPN route blocked</string>
 </resources>

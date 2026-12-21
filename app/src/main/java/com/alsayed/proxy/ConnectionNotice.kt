@@ -25,7 +25,7 @@ internal data class ConnectionNotice(
         val name = c.getString(if (detailed) R.string.notice_app else R.string.rc_title)
         val status = c.getString(state.label)
         fun base() = Notification.Builder(c, channel)
-            .setSmallIcon(R.drawable.ic_alsayed).setContentTitle(name).setContentText(status)
+            .setSmallIcon(R.drawable.ic_notice_shield).setColor(0xFF10B981.toInt()).setContentTitle(name).setContentText(status)
             .setOnlyAlertOnce(true).setOngoing(true).setShowWhen(false).setContentIntent(open)
         val builder = base().setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(base().build())
         if (!detailed) return builder.build()
@@ -43,7 +43,8 @@ internal data class ConnectionNotice(
         if (data != null) {
             val location = data.location(c.resources.configuration.locales[0])
                 ?: c.getString(R.string.location_unavailable)
-            val timing = c.getString(R.string.latency_value, data.latencyMs)
+            val timing = data.tcpMs?.let { "\u2066TCP $it ms · HTTPS ${data.latencyMs} ms\u2069" }
+                ?: c.getString(R.string.latency_value, data.latencyMs)
             val ip = "\u2066${data.exitIp}\u2069"
             val title = listOfNotNull(data.profileName, location).joinToString(" · ")
             builder.setContentTitle("$name · $status").setContentText("$title · $ip")

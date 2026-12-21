@@ -130,6 +130,8 @@ echo 'PASS: independent engines, central DNS, MAC rules, isolation and fallback'
 
 # Android VPN link and route fixtures. No real tunnel or packets.
 (
+ mkdir -p "$HS"
+ : > "$HS/failed"
  printf '0 direct\n02:00:00:11:22:33 vpn\n' > "$HP"
  hs_validate "$HP"
  printf '1 vpn\n' > "$T/default"

@@ -147,7 +147,10 @@ class StudioActivity : ComponentActivity() {
     private var canNotify by mutableStateOf(false)
     private val notificationPermission = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { syncNoticePermission() }
+    ) {
+        syncNoticePermission()
+        if (hotspotState in listOf("on", "changed", "repair")) readHotspot()
+    }
 
     private fun syncNoticePermission() {
         val allowed = ReconnectService.canNotify(this)
@@ -170,7 +173,10 @@ class StudioActivity : ComponentActivity() {
     private fun configureNotice(show: Boolean) {
         showDetails = show
         ReconnectService.configureDetails(this, show, connected)
-        if (show) requestNoticePermission(true)
+        if (show) {
+            requestNoticePermission(true)
+            readHotspot()
+        } else HotspotNoticeService.dismiss(this)
     }
 
     private fun configureRecovery(enable: Boolean) {
@@ -226,7 +232,8 @@ class StudioActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tab = savedInstanceState?.getInt("page")?.coerceIn(0, 2) ?: 0
+        tab = savedInstanceState?.getInt("page")?.coerceIn(0, 2)
+            ?: if (intent.action == HotspotNoticeService.OPEN) 1 else 0
         savedInstanceState?.let { saved ->
             val keys = saved.getStringArrayList("routeMacs")
             val targets = saved.getStringArrayList("routeTargets")
@@ -357,6 +364,10 @@ class StudioActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == HotspotNoticeService.OPEN) {
+            if (tab != 1) selectTab(1) else if (!busy) readHotspot()
+            return
+        }
         if (intent.action == ConnectionNotice.OPEN) {
             tab = 0
             if (watchingHome && !busy) refresh(force = false)
@@ -504,6 +515,8 @@ class StudioActivity : ComponentActivity() {
                 "HS_CHANGED" in lines -> "changed"
                 else -> "repair"
             }
+            if (resumed && showDetails && hotspotState == "on") requestNoticePermission(false)
+            if (resumed || hotspotState == "off") HotspotNoticeService.sync(this, lines)
             val routes = mutableMapOf("default" to "block")
             val clients = linkedMapOf<String, DeviceTraffic?>()
             val counts = mutableMapOf<String, Pair<Long, Long>>()
@@ -552,6 +565,7 @@ class StudioActivity : ComponentActivity() {
         core.tether(verb, payload) { result ->
             busy = false
             if (result.ok) {
+                if (verb == "stop") HotspotNoticeService.dismiss(this)
                 if (verb != "stop") {
                     hsDirty = false
                     hsSaved = hsDraft
