@@ -141,6 +141,10 @@ class StudioActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var rootConnected by mutableStateOf(false)
     private var vpnMode = false
+    private val vpnSettings by lazy { VpnSettings(this) }
+    private var hotspotAccess by mutableStateOf(false)
+    private var hotspotDenied by mutableStateOf(false)
+    private var routingRevision by mutableIntStateOf(0)
     private val uiPrefs by lazy { getSharedPreferences("alsayed-ui", MODE_PRIVATE) }
     private val selectionKey = "shared_profile_id"
     private val connected get() = if (vpnMode) PhoneVpnService.profile.isNotEmpty() else rootConnected
@@ -173,26 +177,41 @@ class StudioActivity : ComponentActivity() {
 
     private fun changeMode(mode: String) {
         if (busy || pendingVpn.isNotEmpty() || (mode == "vpn") == vpnMode) return
-        if (connected || hotspotState in listOf("on", "changed", "repair")) {
+        if (connected) {
             dialog = getString(R.string.mode_disconnect)
             return
         }
         fun switch() {
             if (isDestroyed || isFinishing) return
-            if (connected || hotspotState in listOf("on", "changed", "repair")) {
+            if (connected) {
                 dialog = getString(R.string.mode_disconnect)
                 return
             }
             uiPrefs.edit().putString("connection_mode", mode).apply()
             recreate()
         }
-        if (vpnMode || !installed) { switch(); return }
+        if (vpnMode) {
+            // Phone routing is independent of a running hotspot.
+            if (!vpnSettings.pending) { switch(); return }
+            busy = true
+            vpnSettings.applyPending(core) { ok ->
+                busy = false
+                if (!ok) android.widget.Toast.makeText(this, R.string.ar_pending_root,
+                    android.widget.Toast.LENGTH_LONG).show()
+                switch()
+            }
+            return
+        }
+        if (!installed) { switch(); return }
         // Capture web edits and current hotspot references while root is available.
         busy = true
         syncProfiles { reply ->
-            busy = false
-            if (reply.ok) switch()
-            else ask(getString(R.string.shared_switch_failed)) { switch() }
+            vpnSettings.importRoot(core) { imported ->
+                busy = false
+                if (!reply.ok) ask(getString(R.string.shared_switch_failed)) { switch() }
+                else if (!imported) ask(getString(R.string.ar_import_failed)) { switch() }
+                else switch()
+            }
         }
     }
     private var installed by mutableStateOf(false)
@@ -208,10 +227,11 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun syncNoticePermission() {
-        val allowed = ReconnectService.canNotify(this)
+        val allowed = if (vpnMode) getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() == true
+            else ReconnectService.canNotify(this)
         if (allowed != canNotify) {
             canNotify = allowed
-            ReconnectService.reconcile(this, connected)
+            if (!vpnMode) ReconnectService.reconcile(this, connected)
         }
     }
 
@@ -227,7 +247,10 @@ class StudioActivity : ComponentActivity() {
 
     private fun configureNotice(show: Boolean) {
         showDetails = show
-        ReconnectService.configureDetails(this, show, connected)
+        if (vpnMode) {
+            uiPrefs.edit().putBoolean("connection-details", show).apply()
+            PhoneVpnService.refreshNotice()
+        } else ReconnectService.configureDetails(this, show, connected)
         if (show) {
             requestNoticePermission(true)
             readHotspot()
@@ -306,8 +329,8 @@ class StudioActivity : ComponentActivity() {
             first
         }
         vpnMode = mode == "vpn"
+        hotspotAccess = !vpnMode || uiPrefs.getBoolean("hotspot_authorized", false)
         if (vpnMode) {
-            if (tab == 1) tab = 0
             pendingVpn = savedInstanceState?.getString("vpn_request").orEmpty()
             installed = true
             status = R.string.exit_ready
@@ -437,7 +460,7 @@ class StudioActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (!vpnMode && intent.action == HotspotNoticeService.OPEN) {
+        if (intent.action == HotspotNoticeService.OPEN) {
             if (tab != 1) selectTab(1) else if (!busy) readHotspot()
             return
         }
@@ -451,13 +474,14 @@ class StudioActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        if (!vpnMode) syncNoticePermission()
+        syncNoticePermission()
+        routingRevision++
         if (returningFromWeb) refreshPanelNotice = true
         if (tab == 0) enterHome()
         else {
             refresh(force = returningFromWeb)
             readHotspot()
-            if (!vpnMode) loadProfiles()
+            if (!vpnMode || tab == 1) loadProfiles()
         }
         if (returningFromWeb) { report = ""; preferredId = "" }
         returningFromWeb = false
@@ -565,7 +589,7 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun readHotspot() {
-        if (vpnMode || hsLoading || isDestroyed) return
+        if (hsLoading || isDestroyed || (vpnMode && (!hotspotAccess || tab != 1))) return
         hsLoading = true
         val revision = hsRevision
         core.tether("read") { result ->
@@ -579,10 +603,18 @@ class StudioActivity : ComponentActivity() {
             if (!result.ok || "HS_V1" !in lines) {
                 hsClients = emptyMap()
                 hsBytes = emptyMap()
-                if ("HS_V1" !in lines && hotspotState in listOf("loading", "legacy")) hotspotState = "legacy"
+                if (vpnMode && "HS_V1" !in lines && hotspotState in listOf("loading", "legacy")) {
+                    hotspotAccess = false
+                    hotspotDenied = true
+                    uiPrefs.edit().putBoolean("hotspot_authorized", false).apply()
+                } else if ("HS_V1" !in lines && hotspotState in listOf("loading", "legacy")) hotspotState = "legacy"
                 else hsStale = true
                 return@tether
             }
+            if (vpnMode && hotspotState == "loading" && !uiPrefs.getBoolean("hotspot_authorized", false)) loadProfiles()
+            hotspotDenied = false
+            if (!uiPrefs.getBoolean("hotspot_authorized", false))
+                uiPrefs.edit().putBoolean("hotspot_authorized", true).apply()
             vpnSupported = "HS_VPN_SUPPORTED" in lines
             hsStale = false
             hotspotState = when {
@@ -631,7 +663,27 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun setTether(verb: String) {
-        if (busy) return
+        if (busy || !hotspotAccess) return
+        if (vpnMode && verb != "stop") {
+            busy = true
+            syncProfiles { reply ->
+                busy = false
+                if (!reply.ok) {
+                    dialog = getString(R.string.shared_sync_failed)
+                    return@syncProfiles
+                }
+                val ids = reply.output.lineSequence().map { it.substringBefore('|') }.toSet()
+                if (hsDraft.values.any { it.length == 24 && it !in ids }) {
+                    dialog = getString(R.string.hs_missing)
+                    loadProfiles()
+                    return@syncProfiles
+                }
+                applyTether(verb)
+            }
+        } else applyTether(verb)
+    }
+
+    private fun applyTether(verb: String) {
         val payload = if (verb == "stop") null else buildString {
             appendLine((if (hsProtected) "1 " else "0 ") + hsDraft.getValue("default"))
             hsDraft.forEach { (mac, choice) -> if (mac != "default") appendLine("$mac $choice") }
@@ -646,6 +698,7 @@ class StudioActivity : ComponentActivity() {
                     hsDirty = false
                     hsSaved = hsDraft
                     hsSavedProtection = hsProtected
+                    if (vpnMode) vpnProfiles.rememberAssignments(hsSaved.values)
                 }
                 hsBytes = emptyMap()
             } else {
@@ -692,11 +745,13 @@ class StudioActivity : ComponentActivity() {
                         uiPrefs.getString("chosen_profile", "") != chosenId)) selectProfile("")
             }
         }
-        if (vpnMode) { profile("list-modes", done = ::display); return }
+        if (vpnMode && (tab != 1 || !hotspotAccess)) { profile("list-modes", done = ::display); return }
         syncProfiles { response ->
             if (response.ok) {
                 uiPrefs.edit().putBoolean("catalog_loaded", true).apply()
                 display(response)
+            } else if (vpnMode) {
+                if (tab == 1 && request == profileRequest) profile("list-modes", done = ::display)
             } else if (request == profileRequest) {
                 // An unavailable core or a truncated snapshot must not clear the encrypted store.
                 core.profile("list-modes") { fallback ->
@@ -715,6 +770,15 @@ class StudioActivity : ComponentActivity() {
     private fun actionProfile(verb: String, item: ProxyEntry) {
         if (busy) return
         busy = true
+        if (verb == "connect" && !vpnMode && vpnSettings.pending) {
+            vpnSettings.applyPending(core) { ok ->
+                busy = false
+                if (isDestroyed) return@applyPending
+                if (!ok) dialog = getString(R.string.ar_pending_root)
+                else if (!connected && chosenId == item.id) actionProfile("connect", item)
+            }
+            return
+        }
         if (verb == "connect" && vpnMode) {
             busy = false
             startVpn(item.id)
@@ -833,7 +897,6 @@ class StudioActivity : ComponentActivity() {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     NavigationBar(containerColor = Layer, tonalElevation = 0.dp) {
                         tabs.forEachIndexed { i, name ->
-                            if (vpnMode && i == 1) return@forEachIndexed
                             NavigationBarItem(
                                 selected = tab == i, onClick = { selectTab(i) },
                                 icon = { Icon(icons[i], null) },
@@ -1081,8 +1144,46 @@ class StudioActivity : ComponentActivity() {
         }
     }
 
+    private fun openTetherSettings() {
+        val options = listOf(Intent("android.settings.TETHER_SETTINGS"),
+            Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings"),
+            Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS),
+            Intent(android.provider.Settings.ACTION_SETTINGS))
+        for (intent in options) if (runCatching { startActivity(intent) }.isSuccess) return
+    }
+
     @Composable
     private fun HotspotScreen() {
+        if (vpnMode && !hotspotAccess) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                ActionCard(stringResource(R.string.system_hotspot), stringResource(R.string.system_hotspot_hint),
+                    Icons.Rounded.WifiTethering) {
+                    openTetherSettings()
+                }
+                Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.hs_notice_title), fontWeight = FontWeight.Bold, color = White)
+                        Text(stringResource(if (hotspotDenied) R.string.hs_root_failed else R.string.hs_vpn_info),
+                            style = MaterialTheme.typography.bodyMedium, color = Secondary)
+                        Button(onClick = {
+                            hotspotDenied = false
+                            hotspotAccess = true
+                            hotspotState = "loading"
+                            readHotspot()
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(if (hotspotDenied) R.string.dashboard_retry else R.string.hs_use_root))
+                        }
+                        if (hotspotDenied) OutlinedButton(onClick = {
+                            ask(getString(R.string.setup_confirm)) { beginSetup() }
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.setup_install))
+                        }
+                    }
+                }
+            }
+            return
+        }
         LaunchedEffect(resumed, tab) {
             while (resumed && tab == 1) {
                 kotlinx.coroutines.delay(5000)
@@ -1257,6 +1358,62 @@ class StudioActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun VpnOptions() {
+        var dns by remember { mutableStateOf(vpnSettings.dns) }
+        var mtu by remember { mutableIntStateOf(vpnSettings.mtu) }
+        var timeout by remember { mutableIntStateOf(vpnSettings.timeout) }
+        var lan by remember { mutableStateOf(vpnSettings.lan) }
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        Text(stringResource(R.string.settings_network), color = Blue, fontWeight = FontWeight.SemiBold)
+        if (connected) Text(stringResource(R.string.vpn_reconnect_hint), color = Amber, fontSize = 13.sp)
+        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.vpn_dns), fontWeight = FontWeight.SemiBold, color = White)
+                SettingsChoice(linkedMapOf("8.8.8.8" to "Google · 8.8.8.8",
+                    "1.1.1.1" to "Cloudflare · 1.1.1.1", "9.9.9.9" to "Quad9 · 9.9.9.9"), dns, !busy) {
+                    dns = it
+                    vpnSettings.setDns(it)
+                }
+                Text(stringResource(R.string.vpn_dns_hint), color = Secondary, fontSize = 13.sp)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.lan_title), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.lan_hint), color = Secondary, fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                    val title = stringResource(R.string.lan_title)
+                    Switch(checked = lan, enabled = !busy, onCheckedChange = {
+                        lan = it
+                        vpnSettings.setLan(it)
+                    }, modifier = Modifier.semantics { contentDescription = title })
+                }
+            }
+        }
+        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+            Column(Modifier.fillMaxWidth().animateContentSize().padding(horizontal = 16.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.vpn_advanced), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Secondary)
+                }
+                if (expanded) {
+                    Text("MTU", color = Secondary)
+                    SettingsChoice(listOf(1280, 1360, 1400, 1420, 1500).associate { it.toString() to it.toString() },
+                        mtu.toString(), !busy) { mtu = it.toInt(); vpnSettings.number("mtu", mtu) }
+                    Text(stringResource(R.string.vpn_timeout), color = Secondary, modifier = Modifier.padding(top = 10.dp))
+                    SettingsChoice(listOf(5, 10, 15, 30).associate { (it * 1000).toString() to "$it s" },
+                        timeout.toString(), !busy) { timeout = it.toInt(); vpnSettings.number("timeout", timeout) }
+                    Spacer(Modifier.height(14.dp))
+                }
+            }
+        }
+        Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
+    }
+
+    @Composable
     private fun SettingsScreen() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp).padding(top = 6.dp, bottom = 28.dp),
@@ -1284,10 +1441,18 @@ class StudioActivity : ComponentActivity() {
                         color = Secondary, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 10.dp))
                 }
             }
-            if (!vpnMode) {
-                ActionCard(stringResource(R.string.nav_routing), stringResource(R.string.dashboard_routing), Icons.Rounded.Apps) {
-                    if (!busy) startActivity(Intent(this@StudioActivity, RoutingActivity::class.java))
-                }
+            val routing = remember(routingRevision) { vpnSettings.mode }
+            val summary = if (vpnMode) stringResource(when (routing) {
+                "only" -> R.string.ar_only
+                "exclude" -> R.string.ar_exclude
+                else -> R.string.ar_all
+            }) else stringResource(R.string.dashboard_routing)
+            ActionCard(stringResource(R.string.nav_routing), summary, Icons.Rounded.Apps) {
+                if (!busy) startActivity(Intent(this@StudioActivity, RoutingActivity::class.java))
+            }
+            if (vpnMode) {
+                VpnOptions()
+            } else {
                 ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
                     ask(getString(R.string.setup_confirm)) { beginSetup() }
                 }
@@ -1340,25 +1505,25 @@ class StudioActivity : ComponentActivity() {
                             modifier = Modifier.semantics { contentDescription = label })
                     }
                 }
-                Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        val title = stringResource(R.string.notice_title)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(title, fontWeight = FontWeight.SemiBold)
-                                Text(stringResource(R.string.notice_desc), color = Secondary, fontSize = 13.sp, lineHeight = 19.sp)
-                            }
-                            Switch(checked = showDetails, enabled = !busy, onCheckedChange = { configureNotice(it) },
-                                modifier = Modifier.semantics { contentDescription = title })
+            }
+            Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    val title = stringResource(R.string.notice_title)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(title, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(if (vpnMode) R.string.vpn_notice_hint else R.string.notice_desc), color = Secondary, fontSize = 13.sp, lineHeight = 19.sp)
                         }
-                        if (showDetails && !canNotify) {
-                            TextButton(onClick = {
-                                startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
-                            }) { Text(stringResource(R.string.notice_permission)) }
-                        } else if (!showDetails && autoReconnect) {
-                            Text(stringResource(R.string.notice_minimal), color = Secondary, fontSize = 12.sp)
-                        }
+                        Switch(checked = showDetails, enabled = !busy, onCheckedChange = { configureNotice(it) },
+                            modifier = Modifier.semantics { contentDescription = title })
+                    }
+                    if (showDetails && !canNotify) {
+                        TextButton(onClick = {
+                            startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                        }) { Text(stringResource(R.string.notice_permission)) }
+                    } else if (!vpnMode && !showDetails && autoReconnect) {
+                        Text(stringResource(R.string.notice_minimal), color = Secondary, fontSize = 12.sp)
                     }
                 }
             }
@@ -1794,6 +1959,7 @@ class StudioActivity : ComponentActivity() {
 
     private fun beginSetup() {
         if (busy) return
+        if (vpnMode && connected) { dialog = getString(R.string.mode_disconnect); return }
         if (hotspotState in listOf("on","changed","repair")) {
             dialog = getString(R.string.hs_stop_first)
             return
@@ -1804,6 +1970,7 @@ class StudioActivity : ComponentActivity() {
             busy = false; setupRunning = false; setupSuccess = result.ok
             // The installer skips browser launch. Redact any accidental private URL before display.
             setupDetails = result.output.replace(Regex("http://127\\.0\\.0\\.1:8787/#[0-9a-f]{64}"), "[private URL redacted]").take(5000)
+            if (result.ok && vpnMode) { hotspotAccess = true; hotspotDenied = false }
             refresh(); loadProfiles(); readHotspot()
         }
     }
@@ -1937,7 +2104,7 @@ class StudioActivity : ComponentActivity() {
                     }
                     Text(stringResource(R.string.transport_hint), color = Secondary, fontSize = 12.sp)
                     if (transport == "uot") Text(stringResource(R.string.transport_uot), color = Coral, fontSize = 12.sp)
-                } else Text(stringResource(R.string.vpn_transport), fontSize = 13.sp, color = Secondary)
+                } else Text(stringResource(R.string.vpn_transport, vpnSettings.dns), fontSize = 13.sp, color = Secondary)
                 Spacer(Modifier.height(21.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {

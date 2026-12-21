@@ -35,6 +35,10 @@ import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
 
 class RoutingActivity : ComponentActivity() {
+    private val vpnMode by lazy {
+        getSharedPreferences("alsayed-ui", MODE_PRIVATE).getString("connection_mode", "vpn") == "vpn"
+    }
+    private val settings by lazy { VpnSettings(this) }
     private val core by lazy { CoreClient(this) }
     private val base = "/data/adb/alsayed-proxy"
     private data class App(val id: String, val title: String, val pkg: String)
@@ -58,7 +62,7 @@ class RoutingActivity : ComponentActivity() {
                         val state = inventory
                         if (state != null) Editor(state)
                         else if (failed) {
-                            Text(stringResource(R.string.ar_load_failed))
+                            Text(stringResource(if (vpnMode) R.string.vpn_apps_failed else R.string.ar_load_failed))
                             Button(onClick = { load() }) { Text(stringResource(R.string.ar_refresh)) }
                         } else LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
@@ -73,31 +77,36 @@ class RoutingActivity : ComponentActivity() {
         busy = true
         failed = false
         inventory = null
+        if (vpnMode) {
+            thread { display(runCatching { settings.inventory() }.getOrNull()) }
+            return
+        }
         val command = "cd '$base' || exit 1; " +
             "printf 'MODE|'; if [ -f app-mode ]; then cat app-mode || exit 1; else echo all; fi; " +
             "for t in only exclude; do if [ -f apps-\$t ]; then " +
             "sed \"s/^/SELECT|\$t|/\" apps-\$t || exit 1; fi; done; " +
             "sh ./app-inventory.sh metadata && sh ./app-inventory.sh inventory && echo END_APPS"
         core.execute(command, seconds = 160, maxOutput = 2_000_000) { reply ->
-            thread {
-                val state = if (reply.ok) runCatching { RoutingList(reply.output) }.getOrNull() else null
-                val list = state?.let {
-                    (it.apps + it.only + it.exclude).map { id ->
-                        val pkg = id.substringAfter('|')
-                        val title = runCatching {
-                            packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString()
-                        }.getOrDefault(pkg)
-                        App(id, title, pkg)
-                    }.sortedBy { app -> app.title.lowercase() }
-                }.orEmpty()
-                runOnUiThread {
-                    if (!isDestroyed && !isFinishing) {
-                        apps = list
-                        inventory = state
-                        failed = state == null
-                        busy = false
-                    }
-                }
+            thread { display(if (reply.ok) runCatching { RoutingList(reply.output) }.getOrNull() else null) }
+        }
+    }
+
+    private fun display(state: RoutingList?) {
+        val list = state?.let {
+            (it.apps + it.only + it.exclude).map { id ->
+                val pkg = id.substringAfter('|')
+                val title = runCatching {
+                    packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString()
+                }.getOrDefault(pkg)
+                App(id, title, pkg)
+            }.sortedBy { app -> app.title.lowercase() }
+        }.orEmpty()
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing) {
+                apps = list
+                inventory = state
+                failed = state == null
+                busy = false
             }
         }
     }
@@ -187,19 +196,19 @@ class RoutingActivity : ComponentActivity() {
                 }
                 HorizontalDivider(Modifier.padding(start = 48.dp), color = MaterialTheme.colorScheme.outlineVariant)
             }
-            item { Text(stringResource(R.string.routing_shared), style = MaterialTheme.typography.bodySmall) }
+            item { Text(stringResource(if (vpnMode) R.string.vpn_apps_hint else R.string.routing_shared), style = MaterialTheme.typography.bodySmall) }
         }
-        if (mode == "only" && selected.isEmpty()) Text(stringResource(R.string.ar_none), color = MaterialTheme.colorScheme.error)
+        if (mode == "only" && selected.isEmpty()) Text(stringResource(if (vpnMode) R.string.vpn_choose_app else R.string.ar_none), color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Button(onClick = { prompt = "save" }, enabled = !busy && dirty,
+        Button(onClick = { prompt = "save" }, enabled = !busy && dirty && !(vpnMode && mode == "only" && selected.isEmpty()),
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp)) {
-            Text(stringResource(R.string.ar_apply))
+            Text(stringResource(if (vpnMode) R.string.vpn_save_apps else R.string.ar_apply))
         }
         if (prompt.isNotEmpty()) {
             val saving = prompt == "save"
             AlertDialog(onDismissRequest = { prompt = "" },
-                title = { Text(stringResource(if (saving) R.string.ar_apply else R.string.ar_discard)) },
-                text = { Text(if (saving) stringResource(R.string.ar_confirm, stringResource(modes.getValue(mode)), selected.size)
+                title = { Text(stringResource(if (!saving) R.string.ar_discard else if (vpnMode) R.string.vpn_save_apps else R.string.ar_apply)) },
+                text = { Text(if (saving) stringResource(if (vpnMode) R.string.vpn_apps_confirm else R.string.ar_confirm, stringResource(modes.getValue(mode)), selected.size)
                     else stringResource(R.string.ar_unsaved)) },
                 dismissButton = { TextButton(onClick = { prompt = "" }) { Text(stringResource(R.string.cancel)) } },
                 confirmButton = {
@@ -211,7 +220,7 @@ class RoutingActivity : ComponentActivity() {
                             "back" -> finish()
                             "save" -> save(state.request(mode, selected))
                         }
-                    }) { Text(stringResource(if (saving) R.string.ar_apply else R.string.ar_discard)) }
+                    }) { Text(stringResource(if (!saving) R.string.ar_discard else if (vpnMode) R.string.vpn_save_apps else R.string.ar_apply)) }
                 })
         }
     }
@@ -228,7 +237,20 @@ class RoutingActivity : ComponentActivity() {
 
     private fun save(payload: String) {
         busy = true
+        if (vpnMode) {
+            thread {
+                val ok = runCatching { settings.save(payload, true) }.getOrDefault(false)
+                runOnUiThread {
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    busy = false
+                    Toast.makeText(this, if (ok) R.string.vpn_apps_saved else R.string.vpn_apps_failed, Toast.LENGTH_LONG).show()
+                    if (ok) finish()
+                }
+            }
+            return
+        }
         core.execute("sh '$base/tool.sh' app-save", stdin = payload, seconds = 160) { result ->
+            if (result.ok) settings.save(payload, false)
             busy = false
             if (!isDestroyed && !isFinishing) {
                 Toast.makeText(this, if (result.ok) R.string.ar_saved else R.string.ar_failed, Toast.LENGTH_LONG).show()

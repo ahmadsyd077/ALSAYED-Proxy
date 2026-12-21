@@ -59,6 +59,10 @@ jobs:
         run: |
           javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/RoutingList.java tests/RoutingListTest.java
           java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.RoutingListTest
+      - name: Verify VPN and injection routing
+        run: |
+          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/{RoutingList,PhoneRouting}.java tests/PhoneRoutingTest.java
+          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.PhoneRoutingTest
       - name: Independent tether policy and DNS tests
         run: sh tests/tether-test.sh
       - name: Hotspot association, disconnection and saved devices

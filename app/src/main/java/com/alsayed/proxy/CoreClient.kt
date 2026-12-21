@@ -96,7 +96,8 @@ class CoreClient(private val context: Context) {
             return
         }
         val vpn = if (verb == "start" && payload?.lineSequence()?.any { it.endsWith(" vpn") } == true)
-            vpnDevice() else null
+            if (PhoneVpnService.profile.isNotEmpty()) PhoneVpnService.activeInterface else vpnDevice()
+        else null
         val command = "sh '$base/tool.sh' hs-$verb" + (vpn?.let { " '$it'" } ?: "")
         execute(command, stdin = payload, seconds = if (verb == "start") 240 else 30, callback = done)
     }

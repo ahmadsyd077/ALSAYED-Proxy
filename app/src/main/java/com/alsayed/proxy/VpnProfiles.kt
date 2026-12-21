@@ -122,6 +122,11 @@ internal class VpnProfiles(private val context: Context) {
         }
     }
 
+    fun rememberAssignments(targets: Collection<String>) {
+        val assigned = targets.filter { valid.matches(it) }.toSet()
+        queue.execute { prefs.edit().putStringSet("bound", assigned).commit() }
+    }
+
     fun command(verb: String, id: String, payload: String?, done: (CoreReply) -> Unit) {
         queue.execute {
             if (verb == "delete" && id in ids("bound")) {

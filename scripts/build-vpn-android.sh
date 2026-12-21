@@ -14,6 +14,7 @@ for abi in arm64-v8a armeabi-v7a x86_64 x86; do
     so="$project/libs/$abi/libhev-socks5-tunnel.so"
     readelf -Ws "$so" | grep -q 'Java_com_alsayed_proxy_PhoneVpnService_runTunnel'
     readelf -Ws "$so" | grep -q 'Java_com_alsayed_proxy_PhoneVpnService_stopTunnel'
+    readelf -Ws "$so" | grep -q 'Java_com_alsayed_proxy_PhoneVpnService_tunnelInterface'
     install -Dm644 "$so" "app/src/main/jniLibs/$abi/libhev-socks5-tunnel.so"
 done
 mkdir -p app/src/main/assets/licenses

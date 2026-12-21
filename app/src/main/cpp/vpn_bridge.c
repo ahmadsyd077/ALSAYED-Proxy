@@ -1,4 +1,7 @@
 #include <jni.h>
+#include <linux/if.h>
+#include <linux/if_tun.h>
+#include <sys/ioctl.h>
 #include "hev-main.h"
 
 // The VPN service owns the descriptor. No configuration file or local proxy port.
@@ -17,4 +20,15 @@ Java_com_alsayed_proxy_PhoneVpnService_runTunnel(JNIEnv *env, jobject self, jbyt
 JNIEXPORT void JNICALL
 Java_com_alsayed_proxy_PhoneVpnService_stopTunnel(JNIEnv *env, jobject self) {
     hev_socks5_tunnel_quit();
+}
+
+// The app itself must stay outside its VPN. Query the OS-owned TUN descriptor
+// rather than guessing an interface from the app's physical default network.
+JNIEXPORT jstring JNICALL
+Java_com_alsayed_proxy_PhoneVpnService_tunnelInterface(JNIEnv *env, jobject self, jint fd) {
+    struct ifreq req = {0};
+    if (fd < 0 || ioctl(fd, TUNGETIFF, &req) < 0 || !(req.ifr_flags & IFF_TUN))
+        return NULL;
+    req.ifr_name[IFNAMSIZ - 1] = 0;
+    return (*env)->NewStringUTF(env, req.ifr_name);
 }

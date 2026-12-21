@@ -21,6 +21,15 @@ class PhoneVpnService : VpnService() {
         private const val ID = 36
         private const val START = "com.alsayed.proxy.START_VPN"
         private const val STOP = "com.alsayed.proxy.STOP_VPN"
+        @Volatile var activeInterface: String? = null
+            private set
+        private var instance: PhoneVpnService? = null
+        fun refreshNotice() {
+            val service = instance ?: return
+            if (phase == "on") runCatching {
+                service.getSystemService(NotificationManager::class.java)?.notify(ID, service.notice(R.string.vpn_running))
+            }
+        }
         var profile by mutableStateOf("")
             private set
         var phase by mutableStateOf("off")
@@ -44,6 +53,8 @@ class PhoneVpnService : VpnService() {
         }
     }
 
+    private external fun tunnelInterface(fd: Int): String?
+    private var displayName = ""
     private external fun runTunnel(config: ByteArray, fd: Int): Int
     private external fun stopTunnel()
     private val main = Handler(Looper.getMainLooper())
@@ -61,9 +72,11 @@ class PhoneVpnService : VpnService() {
         val action = Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,
             getString(R.string.disconnect), stop)
         if (android.os.Build.VERSION.SDK_INT >= 31) action.setAuthenticationRequired(true)
+        val detail = status == R.string.vpn_running && displayName.isNotBlank() && ReconnectService.wantsDetails(this)
+        val line = if (detail) getString(status) + " · " + displayName else getString(status)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notice_shield).setColor(0xFF10B981.toInt())
-            .setContentTitle(getString(R.string.notice_app) + " · VPN").setContentText(getString(status))
+            .setContentTitle(getString(R.string.notice_app) + " · VPN").setContentText(line)
             .setOnlyAlertOnce(true).setOngoing(true).setContentIntent(open)
             .setVisibility(Notification.VISIBILITY_PRIVATE).addAction(action.build()).build()
     }
@@ -80,24 +93,33 @@ class PhoneVpnService : VpnService() {
             val manager = getSystemService(NotificationManager::class.java)!!
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
             startForeground(ID, notice(R.string.rc_connecting))
+            instance = this
             worker = thread(name = "phone-tunnel") {
                 try {
                     System.loadLibrary("hev-socks5-tunnel")
-                    val config = TunnelConfig.render(VpnProfiles(this).read(id)).toByteArray()
+                    val settings = VpnSettings(this)
+                    val mtu = settings.mtu
+                    val selected = VpnProfiles(this).read(id)
+                    val config = TunnelConfig.render(selected, mtu, settings.timeout).toByteArray()
                     try {
                         if (cancelled || prepare(this) != null) return@thread
-                        val builder = Builder().setSession("AlSayed VPN").setMtu(TunnelConfig.MTU)
+                        val builder = Builder().setSession("AlSayed VPN").setMtu(mtu)
                             .addAddress(TunnelConfig.ADDRESS, 32).addRoute("0.0.0.0", 0)
-                            .addDnsServer(TunnelConfig.DNS).addDisallowedApplication(packageName)
+                            .addDnsServer(settings.dns)
+                        settings.configure(builder)
                         // No IPv6 address, DNS or allowFamily: do not bypass an IPv4-only VPN.
                         if (android.os.Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
                         requireNotNull(builder.establish()).use { tun ->
                             synchronized(lock) {
                                 if (cancelled) return@thread
+                                activeInterface = tunnelInterface(tun.fd)?.takeIf {
+                                    it.matches(Regex("[a-zA-Z][a-zA-Z0-9_.-]{0,14}"))
+                                }
                                 entered = true
                             }
                             main.postDelayed({
                                 if (!cancelled && worker?.isAlive == true && phase == "starting") {
+                                    displayName = selected.name
                                     phase = "on"
                                     runCatching { manager.notify(ID, notice(R.string.vpn_running)) }
                                 }
@@ -112,7 +134,7 @@ class PhoneVpnService : VpnService() {
                 } catch (_: LinkageError) {
                     // Unsupported native runtime.
                 } finally {
-                    synchronized(lock) { entered = false }
+                    synchronized(lock) { entered = false; activeInterface = null }
                     main.post { finishSession() }
                 }
             }
@@ -124,6 +146,7 @@ class PhoneVpnService : VpnService() {
 
     private fun finishSession() {
         main.removeCallbacksAndMessages(null)
+        if (instance === this) instance = null
         worker = null
         phase = if (cancelled) "off" else "failed"
         profile = ""
@@ -136,7 +159,7 @@ class PhoneVpnService : VpnService() {
         cancelled = true
         if (worker == null) { finishSession(); return }
         phase = "stopping"
-        synchronized(lock) { if (entered) stopTunnel() }
+        synchronized(lock) { activeInterface = null; if (entered) stopTunnel() }
     }
 
     override fun onRevoke() { main.post { shutdown() } }
