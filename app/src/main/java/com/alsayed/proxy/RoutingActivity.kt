@@ -71,7 +71,7 @@ class RoutingActivity : ComponentActivity() {
             "printf 'MODE|'; if [ -f app-mode ]; then cat app-mode || exit 1; else echo all; fi; " +
             "for t in only exclude; do if [ -f apps-\$t ]; then " +
             "sed \"s/^/SELECT|\$t|/\" apps-\$t || exit 1; fi; done; " +
-            "sh ./app-inventory.sh metadata && echo END_APPS"
+            "sh ./app-inventory.sh metadata && sh ./app-inventory.sh inventory && echo END_APPS"
         core.execute(command, seconds = 160, maxOutput = 2_000_000) { reply ->
             thread {
                 val state = if (reply.ok) runCatching { RoutingList(reply.output) }.getOrNull() else null
@@ -104,17 +104,17 @@ class RoutingActivity : ComponentActivity() {
         var exclude by rememberSaveable { mutableStateOf(ArrayList(state.exclude)) }
         var search by rememberSaveable { mutableStateOf("") }
         var marked by rememberSaveable { mutableStateOf(false) }
-        var menu by remember { mutableStateOf(false) }
+        var showSystem by rememberSaveable { mutableStateOf(false) }
         var prompt by remember { mutableStateOf("") }
         val selected = remember(mode, only, exclude) {
             when (mode) { "only" -> only.toSet(); "exclude" -> exclude.toSet(); else -> emptySet() }
         }
         val dirty = mode != state.mode || selected != state.selection(mode)
         val editable = mode != "all"
-        val visible = remember(search, marked, selected, apps) {
+        val visible = remember(search, marked, selected, apps, showSystem) {
             val term = search.trim()
-            apps.filter { (!marked || it.id in selected) &&
-                (it.title.contains(term, true) || it.pkg.contains(term, true)) }
+            apps.filter { state.visible(it.id, selected, showSystem, marked) &&
+                (it.title.contains(term, true) || it.pkg.contains(term, true)) }.sortedBy { if (it.id in selected) 0 else 1 }
         }
         fun close() {
             if (!busy) { if (dirty) prompt = "back" else finish() }
@@ -129,37 +129,36 @@ class RoutingActivity : ComponentActivity() {
                 Icon(Icons.Rounded.Refresh, stringResource(R.string.ar_refresh))
             }
         }
-        Box {
-            OutlinedButton(onClick = { menu = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(modes.getValue(mode)) + " ▾")
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                modes.forEach { (value, label) ->
-                    DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
-                        mode = value
-                        menu = false
-                        marked = false
-                        search = ""
-                    })
-                }
+        TabRow(selectedTabIndex = modes.keys.indexOf(mode)) {
+            modes.forEach { (value, label) ->
+                Tab(selected = mode == value, enabled = !busy,
+                    onClick = { mode = value; marked = false },
+                    text = { Text(stringResource(label)) })
             }
         }
-        if (editable) {
-            OutlinedTextField(search, { search = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(R.string.ar_search)) })
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.ar_count, selected.size, visible.size), Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(when (mode) {
+            "exclude" -> R.string.ar_bypass_hint
+            "only" -> R.string.ar_proxy_hint
+            else -> R.string.ar_all_info
+        }), Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(search, { search = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text(stringResource(R.string.ar_search)) })
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = showSystem, onClick = { showSystem = !showSystem },
+                label = { Text(stringResource(R.string.ar_system)) })
+            if (editable) {
+                Spacer(Modifier.width(8.dp))
                 FilterChip(selected = marked, onClick = { marked = !marked },
                     label = { Text(stringResource(R.string.ar_selected)) })
             }
         }
+        Text(if (editable) stringResource(R.string.ar_count, selected.size, visible.size)
+            else stringResource(R.string.ar_total, visible.size), style = MaterialTheme.typography.bodySmall)
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            if (!editable) item { Text(stringResource(R.string.ar_all_info), Modifier.padding(vertical = 20.dp)) }
-            else if (visible.isEmpty()) item { Text(stringResource(R.string.ar_empty)) }
+            if (visible.isEmpty()) item { Text(stringResource(R.string.ar_empty)) }
             else items(visible, key = { it.id }) { app ->
                 val checked = app.id in selected
-                Row(Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                Row(Modifier.fillMaxWidth().clickable(enabled = editable && !busy) {
                     val next = ArrayList(selected)
                     if (checked) next.remove(app.id) else next.add(app.id)
                     if (mode == "only") only = next else exclude = next
@@ -170,7 +169,8 @@ class RoutingActivity : ComponentActivity() {
                         Text(app.pkg + " · " + app.id.substringBefore('|'), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Checkbox(checked = checked, onCheckedChange = null)
+                    if (app.id in state.system) Text(stringResource(R.string.ar_badge), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    if (editable) Checkbox(checked = checked, onCheckedChange = null)
                 }
             }
             item { Text(stringResource(R.string.routing_shared), style = MaterialTheme.typography.bodySmall) }

@@ -5,14 +5,23 @@ import java.util.*;
 final class RoutingList {
     final Set<String> apps = new LinkedHashSet<>();
     final Set<String> only = new HashSet<>(), exclude = new HashSet<>();
+    final Set<String> system = new HashSet<>();
     final String mode;
+
+    boolean visible(String key, Set<String> selected, boolean showSystem, boolean marked) {
+        return selected.contains(key) || (!marked && (showSystem || !system.contains(key)));
+    }
 
     RoutingList(String output) {
         String[] lines = output.trim().split("\n");
         if (!lines[lines.length-1].equals("END_APPS")) throw new IllegalArgumentException();
+        Set<String> installed = new HashSet<>();
         String current = null;
         for (String line : lines) {
-            if (line.startsWith("MODE|")) {
+            if (line.matches("[0-9]+\\|[a-zA-Z0-9_.]{1,255}\\|[0-9]+")) {
+                int split = line.lastIndexOf('|');
+                if (!line.substring(split + 1).equals("0")) installed.add(line.substring(0, split));
+            } else if (line.startsWith("MODE|")) {
                 if (current != null) throw new IllegalArgumentException();
                 current = line.substring(5);
             } else if (line.startsWith("APP|") || line.startsWith("SELECT|")) {
@@ -30,6 +39,9 @@ final class RoutingList {
             }
         }
         if (!Arrays.asList("all", "only", "exclude").contains(current)) throw new IllegalArgumentException();
+        system.addAll(installed);
+        system.removeAll(apps);
+        apps.addAll(system);
         mode = current;
     }
 

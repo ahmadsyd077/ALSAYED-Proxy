@@ -148,17 +148,17 @@
     <string name="dp_up">Move up</string>
     <string name="dp_invalid">Enter unique valid domains without URLs or wildcards.</string>
     <string name="dp_save">Save advanced DNS</string>
-    <string name="ar_all">All apps</string>
-    <string name="ar_only">Proxy selected apps only</string>
-    <string name="ar_exclude">Exclude selected apps</string>
+    <string name="ar_all">All</string>
+    <string name="ar_only">Proxy only</string>
+    <string name="ar_exclude">Bypass</string>
     <string name="ar_apply">Save and apply</string>
     <string name="ar_refresh">Reload apps</string>
     <string name="ar_load_failed">Unable to load the complete list. Check root and setup.</string>
     <string name="ar_back">Back</string>
     <string name="ar_search">Search app or package</string>
     <string name="ar_count">%1$d selected · %2$d shown</string>
-    <string name="ar_selected">Show selected</string>
-    <string name="ar_all_info">All eligible apps use the proxy. Change the mode above to select apps.</string>
+    <string name="ar_selected">Selected</string>
+    <string name="ar_all_info">All eligible apps use the proxy.</string>
     <string name="ar_empty">No matching apps</string>
     <string name="ar_none">No apps selected. This mode will not proxy any apps.</string>
     <string name="ar_discard">Discard changes</string>
@@ -166,4 +166,9 @@
     <string name="ar_unsaved">You have unsaved changes.</string>
     <string name="ar_saved">Routing applied</string>
     <string name="ar_failed">Could not apply routing. Check root and installed apps.</string>
+    <string name="ar_system">Show system apps</string>
+    <string name="ar_total">Showing %1$d</string>
+    <string name="ar_badge">System</string>
+    <string name="ar_bypass_hint">Only selected apps bypass the proxy.</string>
+    <string name="ar_proxy_hint">Only selected apps use the proxy.</string>
 </resources>
