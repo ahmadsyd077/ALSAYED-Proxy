@@ -148,4 +148,21 @@ rm "$T/stations" "$T/neigh"
 if sh -s < "$T/read" > "$T/result" || grep -q HS_END "$T/result"; then exit 1; fi
 echo 'PASS: USB and AP together, changed and repair states, failed reads distinct from zero'
 
+sed -i 's/HS_REPAIR/HS_ON/' "$T/snapshot"
+printf '192.168.1.4 lladdr %s REACHABLE\n' "$a" > "$T/neigh"
+: > "$T/stations"
+run 0
+grep -Fxq "HS_TOTAL 2" "$T/result"
+grep -Fxq "HS_SOURCE android" "$T/result"
+rm "$T/stations"
+sed -i 's/size(): 2$/size(): 0/' "$T/wifi"
+run 0
+grep -Fxq "HS_TOTAL 0" "$T/result"
+sed -i 's/size(): 0$/size(): 1/' "$T/wifi"
+run 1
+grep -Fxq "CLIENT $a 120 230" "$T/result"
+printf '192.168.1.5 lladdr %s REACHABLE\n' "$b" >> "$T/neigh"
+run 0
+grep -Fxq "HS_TOTAL 1" "$T/result"
+echo 'PASS: Android total, unknown identities, disconnected cache and ambiguous addresses'
 sh tests/hotspot-start-test.sh

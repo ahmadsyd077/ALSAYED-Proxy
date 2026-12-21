@@ -50,3 +50,13 @@ apply "$remove"
 grep -qx "1 $a" "$T/tether-policy"
 [ -z "$(find "$p" -name '.sync.*')" ]
 echo 'PASS: staged sync, original IDs and transport, auth, stale edits, active and assigned guards'
+
+printf 'Extra\n192.0.2.4:01080:demo:0123\n\nboth\n' | sh "$T/bridge" save > /dev/null
+sh "$T/bridge" shared-read > "$T/result"
+grep -q '|Extra|192.0.2.4:1080:demo:0123$' "$T/result"
+printf 'Old\n192.0.2.3:001234:demo:001\nuot\n' > "$p/$c.profile"
+sh "$T/bridge" shared-read > "$T/result"
+grep -qx "ROW|$c|uot|Old|192.0.2.3:1234:demo:001" "$T/result"
+apply "EDIT|$c|Old|192.0.2.3:1234:demo:001|Renamed|192.0.2.3:1234:demo:001\nEND_SYNC\n"
+grep -qx "ROW|$c|uot|Renamed|192.0.2.3:1234:demo:001" "$T/result"
+echo 'PASS: padded ports in saved and existing profiles normalize without changing auth or transport'

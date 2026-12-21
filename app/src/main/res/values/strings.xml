@@ -351,4 +351,5 @@
     <string name="hs_last_seen">Last known devices</string>
     <string name="hs_auto_manual">Automatic start was unavailable. Open Android settings, enable the hotspot and retry routing?</string>
     <string name="hs_auto_check">Could not confirm hotspot cleanup. Check the hotspot and routing status before retrying. Open Android settings?</string>
+    <string name="hs_unidentified">Waiting for device details · %1$d</string>
 </resources>
