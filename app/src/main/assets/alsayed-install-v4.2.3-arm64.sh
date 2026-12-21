@@ -1462,11 +1462,25 @@ hs_remove(){
   "$1" -t "$2" -F "$3" && "$1" -t "$2" -X "$3" || return 1
  fi
 }
+hs_stale(){
+ [ -s "$HS/boot" ] && [ -r /proc/sys/kernel/random/boot_id ] &&
+  [ "$(cat "$HS/boot")" != "$(cat /proc/sys/kernel/random/boot_id)" ]
+}
+hs_hooks(){
+ iptables -t mangle -C PREROUTING -i "$HI" -j ASH_ROUTE 2>/dev/null &&
+ iptables -C FORWARD -i "$HI" -j ASH_GUARD 2>/dev/null &&
+ ip6tables -C FORWARD -i "$HI" -j ASH_GUARD 2>/dev/null &&
+ ip6tables -C INPUT -i "$HI" -j ASH_DNS6 2>/dev/null &&
+ ip -4 rule show | grep -Eq "^$HT:.*fwmark $HM/$HM .*lookup $HT( |$)"
+}
 hs_release(){
  [ -d "$HS" ] || return 0
+ # After reboot the old runtime owns no kernel state, even if IDs are reused.
+ if hs_stale; then rm -rf "$HS"; return $?; fi
  iptables -t mangle -S >/dev/null && iptables -S >/dev/null && ip6tables -S >/dev/null || return 1
  read -r HI HM HT < "$HS/context" || return 1
  rm -f "$HS/token"
+ if iptables -t mangle -S ASH_HOLD >/dev/null 2>&1; then hs_hold || return 1; fi
  hs_unhook iptables mangle PREROUTING ASH_ROUTE || return 1
  hs_remove iptables mangle ASH_ROUTE || return 1
  if iptables -t mangle -C POSTROUTING -o "$HI" -j ASH_DOWN 2>/dev/null; then
@@ -1478,7 +1492,7 @@ hs_release(){
   id=${f##*/}
   if hs_alive "${id%.pid}"; then kill "$hp_pid" || return 1; fi
  done
- if [ -e "$HS/rule" ] && ip -4 rule show | grep -q "^$HT:"; then
+ if [ -e "$HS/rule" ] && ip -4 rule show | grep -Eq "^$HT:.*fwmark $HM/$HM .*lookup $HT( |$)"; then
   ip -4 rule del pref "$HT" fwmark "$HM/$HM" lookup "$HT" || return 1
   rm -f "$HS/rule"
  fi
@@ -1564,7 +1578,7 @@ hs_read(){
   return 0
  fi
  read -r HI HM HT < "$HS/context" || return 1
- if [ ! -s "$HS/token" ]; then echo HS_REPAIR; return 0; fi
+ if hs_stale || [ ! -s "$HS/token" ] || ! hs_hooks; then echo HS_REPAIR; return 0; fi
  if [ "$(hs_interfaces)" != "$HI" ] || [ "$(settings get global tether_offload_disabled)" != 1 ]; then echo HS_CHANGED; else echo HS_ON; fi
  while read -r key p; do
   if ! hs_alive "$key"; then echo "DOWN $key"; fi
@@ -1606,6 +1620,11 @@ hs_update_ports(){
 hs_tick(){
  [ -s "$HS/token" ] && [ "$1" = "$(cat "$HS/token")" ] || return 1
  read -r HI HM HT < "$HS/context" || return 1
+ if ! hs_hooks; then
+  hs_hold || :
+  rm -f "$HS/token"
+  return 1
+ fi
  hs_update_ports || return 1
  hs_meter
 }
@@ -1618,7 +1637,7 @@ hs_run(){
  [ -x "$BIN" ] || return 1
  if [ -d "$HS" ]; then
   read -r HI HM HT < "$HS/context" || return 1
-  [ "$HI" = "$iface" ] && [ -s "$HS/token" ] || { echo HS_RESTART; return 1; }
+  [ "$HI" = "$iface" ] && [ -s "$HS/token" ] && ! hs_stale && hs_hooks || { echo HS_RESTART; return 1; }
   hs_hold && hs_release keep || return 1
  else
   HI=$iface
@@ -1634,7 +1653,9 @@ hs_run(){
    if "$family" -S ASH_GUARD >/dev/null 2>&1; then return 1; fi
   done
   if ip6tables -S ASH_DNS6 >/dev/null 2>&1; then return 1; fi
-  mkdir "$HS" && echo "$HI $HM $HT" > "$HS/context" && hs_guard || return 1
+  mkdir "$HS" && echo "$HI $HM $HT" > "$HS/context" || return 1
+  cat /proc/sys/kernel/random/boot_id > "$HS/boot" 2>/dev/null || rm -f "$HS/boot"
+  hs_guard || return 1
  fi
  mv "$HP.new" "$HP" && echo direct > "$BASE/hotspot-mode" || return 1
  ip -4 route add local default dev lo table "$HT" && touch "$HS/route" &&

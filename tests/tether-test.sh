@@ -78,3 +78,52 @@ grep -Fx "$b 26102" "$HS/ports"
 ip(){ printf '192.168.1.21 lladdr 02:11:aa:bb:cc:dd REACHABLE\n192.168.1.23 lladdr 02:11:22:33:44:55 FAILED\n'; }
 [ "$(hs_devices wlan2)" = "02:11:AA:BB:CC:DD 192.168.1.21" ]
 echo 'PASS: independent engines, central DNS, MAC rules, isolation and fallback'
+
+# Exercise the real lifecycle against a simulated Android shell, never the runner firewall.
+(
+ . "$T/lib"
+ rm -rf "$HS"
+ mkdir "$BASE/bin"
+ printf '#!/bin/sh\nexit 0\n' > "$BASE/bin/busybox"
+ chmod 700 "$BASE/bin/busybox"
+ BIN="$BASE/bin/busybox"
+ TABLE=2024
+ PORT=1536
+ MARK=0x01000000
+ routing_conflicts(){ :; }
+ hs_interfaces(){ echo wlan2; }
+ settings(){ echo 1; }
+ ip(){
+  case "$*" in
+   '-4 rule show') echo '9696: from all fwmark 0x40000000/0x40000000 lookup 9696';;
+   '-4 route show table 9696') echo 'local default dev lo';;
+   '-4 neigh show dev wlan2') echo '192.168.44.9 lladdr 02:00:00:11:22:33 REACHABLE';;
+   *) echo "$*" >> "$T/ip.calls";;
+  esac
+ }
+ iptables(){
+  echo "$*" >> "$T/fw.calls"
+  case "$*" in
+   *'-S ASH_'*|*'-C '*) [ -f "$HS/context" ];;
+   *) return 0;;
+  esac
+ }
+ ip6tables(){ iptables "$@"; }
+ hs_engine(){ echo "engine $1 $2" >> "$T/launches"; }
+ hs_alive(){ return 0; }
+ cp "$HP" "$HP.new"
+ hs_run
+ hs_read > "$T/status"
+ grep -Fx HS_ON "$T/status"
+ grep -Fx 'CLIENT 02:00:00:11:22:33 - -' "$T/status"
+ [ "$(wc -l < "$T/launches")" -eq 3 ]
+ grep -F -- '-I PREROUTING 2 -i wlan2 -j ASH_ROUTE' "$T/fw.calls"
+ grep -F -- '-I FORWARD 1 -i wlan2 -j ASH_GUARD' "$T/fw.calls"
+ hs_release stop
+ [ ! -d "$HS" ]
+ [ -f "$BASE/active" ]
+ grep -Fx unchanged "$BASE/config.json"
+ grep -F -- '-4 rule del pref 9696' "$T/ip.calls"
+ if grep -Eq 'ASPT_|OUTPUT' "$T/fw.calls"; then exit 1; fi
+ echo 'PASS: guarded tether start, status, cleanup and phone isolation'
+)
