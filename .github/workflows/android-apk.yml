@@ -65,8 +65,33 @@ jobs:
         run: |
           sh -n app/src/main/assets/hotspot-read.sh
           sh tests/hotspot-presence-test.sh
+      - name: VPN configuration tests
+        run: |
+          javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/{ProfileLink,TunnelConfig}.java tests/TunnelConfigTest.java
+          java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.TunnelConfigTest
+      - name: Fetch pinned embedded tunnel source
+        uses: actions/checkout@v4
+        with:
+          repository: heiher/hev-socks5-tunnel
+          ref: 5733d18037359e790dce01ea867a4ae8cabde113
+          path: .vpn-build/jni
+          submodules: recursive
+          persist-credentials: false
+      - name: Build Android tunnel library
+        run: bash scripts/build-vpn-android.sh
       - name: Build APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Verify tunnel packaging
+        run: |
+          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -E '^lib/[^/]+/libhev-socks5-tunnel.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALSAYED-Proxy-debug-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+ > "$RUNNER_TEMP/vpn-abis"
+          test "$(wc -l < "$RUNNER_TEMP/vpn-abis")" = 4
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
