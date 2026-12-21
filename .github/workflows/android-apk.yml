@@ -65,6 +65,7 @@ jobs:
           check("Enable routing with root")
           check("Settings",True)
           check("Connection mode")
+          check("VPN DNS server")
           check("App Routing",True)
           check("Proxy only")
           check("Bypass")
@@ -72,6 +73,10 @@ jobs:
           check("Proxy injection",True)
           check("App Routing")
           check("VPN",True)
+          time.sleep(3)
+          shell("uiautomator","dump","/data/local/tmp/audit.xml")
+          if 'text="Continue"' in shell('cat','/data/local/tmp/audit.xml'):
+              check("Continue",True)
           check("VPN DNS server")
           PY
           adb root
@@ -80,14 +85,55 @@ jobs:
           apk=$(adb shell pm path com.alsayed.proxy | head -1 | tr -d '\r' | cut -d: -f2)
           test -n "$apk"
           adb shell service check tethering
-          if adb shell "CLASSPATH='$apk' timeout 20 app_process /system/bin com.alsayed.proxy.HotspotPower start"; then
-            echo 'ANDROID OK start request accepted'
-            sleep 4
-            adb shell dumpsys tethering | grep -E 'Tether state:| - (Available|Tethered|Unavailable)State' | head || true
-            adb shell "CLASSPATH='$apk' timeout 20 app_process /system/bin com.alsayed.proxy.HotspotPower rollback"
-            echo 'ANDROID OK rollback request accepted'
-          else
-            echo 'ANDROID UNCONFIRMED emulator AP service'
-            adb logcat -d -s TetheringManager TetheringService AndroidRuntime | grep -E 'caller:|Exception|failed|error' | tail -10 || true
-          fi
+          # Use the packaged startup script against the Android Wi-Fi service
+          # and a stub route endpoint. Never send real traffic to a proxy.
+          adb shell mkdir -p /data/local/tmp/hstest/bin
+          unzip -p app/build/outputs/apk/debug/app-debug.apk assets/hotspot-start.sh |
+            sed 's|^BASE=.*|BASE=/data/local/tmp/hstest|' > "$RUNNER_TEMP/hstest.sh"
+          adb push "$RUNNER_TEMP/hstest.sh" /data/local/tmp/hstest/start.sh
+          adb shell "sh -s -- '$apk'" <<'DEVICE'
+          set -e
+          cd /data/local/tmp/hstest
+          echo '#!/system/bin/sh
+          echo 1' > bin/settings
+          touch sing-box
+          chmod 700 bin/settings sing-box
+          cat > tool.sh <<'CORE'
+          [ "$1" = hs-start ] || exit 1
+          [ "$(cat)" = '1 block' ] || exit 1
+          dumpsys tethering | grep ' - TetheredState' || exit 1
+          echo 'ANDROID OK reached mocked core after tether'
+          if [ -f fail ]; then exit 1; fi
+          CORE
+          apk=$1
+          call_start() {
+           echo '1 block' | sh -c "$(cat start.sh)" hs-start "$apk" ''
+          }
+          idle() {
+           for i in $(seq 1 20); do
+             if ! dumpsys tethering | grep -q ' - TetheredState'; then return 0; fi
+             sleep 1
+           done
+           return 1
+          }
+          idle
+          touch fail
+          if call_start; then exit 1; fi
+          idle
+          echo 'ANDROID OK no tether after simulated failure'
+          rm fail
+          call_start
+          dumpsys tethering | grep ' - TetheredState'
+          echo 'ANDROID OK automatic AP start'
+          touch fail
+          if call_start; then exit 1; fi
+          dumpsys tethering | grep ' - TetheredState'
+          echo 'ANDROID OK pre-existing AP preserved'
+          CLASSPATH="$apk" timeout 20 app_process /system/bin com.alsayed.proxy.HotspotPower rollback
+          idle
+          for f in iptables ip6tables; do
+            if "$f" -S | grep -q ASH_START; then exit 1; fi
+          done
+          echo 'ANDROID OK stopped and startup guards removed'
+          DEVICE
           adb logcat -b crash -d | grep -E 'FATAL EXCEPTION|Process: com.alsayed.proxy|Caused by:' | tail -10 || true
