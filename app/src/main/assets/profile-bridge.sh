@@ -62,7 +62,7 @@ shared_read() {
   valid_id "$id" || exit 1
   awk -v key="$id" '
    NR==1 {name=$0}
-   NR==2 {addr=$0}
+   NR==2 {addr=$0; if(addr~/^[0-9.]+:0/) sub(/:0+/,":",addr)}
    NR==3 {mode=$0}
    END {
     if (NR<2 || NR>3 || length(name)>64 || length(addr)>550 ||
@@ -93,7 +93,7 @@ shared_apply() {
   case "$op" in
    NEW) [ ! -e "$file" ] || exit 1; name=$a; raw=$b;;
    EDIT|DEL)
-    [ -f "$file" ] && [ "$a" = "$(sed -n '1p' "$file")" ] && [ "$b" = "$(sed -n '2p' "$file")" ] || exit 1
+    [ -f "$file" ] && [ "$a" = "$(sed -n '1p' "$file")" ] && [ "$b" = "$(sed -n '2{s/^\([0-9.]*:\)0*/\1/;p;}' "$file")" ] || exit 1
     if [ -f "$B/tether-policy" ] && grep -q " $id$" "$B/tether-policy"; then
      [ "$op" != DEL ] && [ ! -d "$B/tether-run" ] || exit 1
     fi
@@ -174,7 +174,9 @@ case "${1:-}" in
   [ "$raw" != "$tail" ] || exit 1
   port=${tail%%:*}
   case "$port" in ''|*[!0-9]*) echo "Invalid port"; exit 1;; esac
-  [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
+  raw=$(printf '%s\n' "$raw" | sed 's/^\([0-9.]*:\)0*/\1/') || exit 1
+  tail=${raw#*:}; port=${tail%%:*}
+  [ -n "$port" ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
   printf '%s\n' "$host" | awk -F. 'NF!=4{exit 1} {for(i=1;i<=4;i++) if($i !~ /^[0-9]+$/ || $i>255 || length($i)>3) exit 1}' || { echo "Invalid IPv4"; exit 1; }
   id=${2:-}
   if [ -n "$id" ]; then

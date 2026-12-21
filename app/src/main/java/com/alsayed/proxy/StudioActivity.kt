@@ -271,6 +271,7 @@ class StudioActivity : ComponentActivity() {
     private var hsProtected by mutableStateOf(true)
     private var hsDirty by mutableStateOf(false)
     private var hsDown by mutableStateOf(setOf<String>())
+    private var hsTotal by mutableIntStateOf(0)
     private var hsClients by mutableStateOf(mapOf<String, DeviceTraffic?>())
     private var hsSaved = mapOf("default" to "block")
     private var hsSavedProtection by mutableStateOf(true)
@@ -670,16 +671,17 @@ class StudioActivity : ComponentActivity() {
             hsBytes = counts
             hsTime = now
             hsClients = clients
+            hsTotal = HotspotNoticeService.deviceCount(lines).coerceAtLeast(clients.size)
             if (compare) {
                 val androidCount = lines.firstOrNull { it.startsWith("HS_ANDROID ") }
                     ?.substringAfter(' ')?.toIntOrNull()?.takeIf { it >= 0 }
                 val source = lines.firstOrNull { it.startsWith("HS_SOURCE ") }?.substringAfter(' ')
-                    ?.takeIf { it in setOf("station", "arp", "neighbor", "disabled") } ?: "unknown"
-                hsComparison = getString(R.string.hs_compare_result, clients.size, androidCount?.toString() ?: "—")
+                    ?.takeIf { it in setOf("station", "arp", "neighbor", "android", "disabled") } ?: "unknown"
+                hsComparison = getString(R.string.hs_compare_result, hsTotal, androidCount?.toString() ?: "—")
                 // Allowlist only aggregate fields. Do not copy raw diagnostics.
                 hsCheck = listOf("Hotspot ${BuildConfig.VERSION_NAME}", "sdk=${android.os.Build.VERSION.SDK_INT}",
                     "mode=${if (vpnMode) "vpn" else "proxy"}", "routing=$hotspotState",
-                    "source=$source", "app=${clients.size}", "android=${androidCount ?: "unknown"}",
+                    "source=$source", "app=$hsTotal", "identified=${clients.size}", "android=${androidCount ?: "unknown"}",
                     "saved=${(routes.keys - "default" - clients.keys).size}").joinToString("\n")
             }
             hsSaved = routes
@@ -861,7 +863,7 @@ class StudioActivity : ComponentActivity() {
             dialog = "Check the IPv4, port (1–65535), profile name and SOCKS5 credentials."
             return
         }
-        val raw = host + ":" + port + if (keepAuth || user.isEmpty()) "" else ":" + user + ":" + pass
+        val raw = host + ":" + port.toInt().toString() + if (keepAuth || user.isEmpty()) "" else ":" + user + ":" + pass
         if (busy) return
         busy = true
         profile("save", id, name + "\n" + raw + "\n" + (if (keepAuth) "keep-auth" else "") + "\n" + transport + "\n") { r ->
@@ -1240,7 +1242,7 @@ class StudioActivity : ComponentActivity() {
             hsDirty = hsDraft != hsSaved || hsProtected != hsSavedProtection
         }
         HotspotDashboard(
-            state = hotspotState, vpnSupported = vpnSupported, profiles = entries, clients = hsClients, draft = hsDraft,
+            state = hotspotState, vpnSupported = vpnSupported, profiles = entries, clients = hsClients, total = hsTotal, draft = hsDraft,
             protection = hsProtected, appliedProtection = hsSavedProtection, down = hsDown,
             dirty = hsDirty, busy = busy, stale = hsStale,
             onRoute = { mac, value ->

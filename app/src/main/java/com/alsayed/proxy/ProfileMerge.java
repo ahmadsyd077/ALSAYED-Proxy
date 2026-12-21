@@ -45,11 +45,26 @@ final class ProfileMerge {
         }
     }
 
+    private final Set<String> reserved = new HashSet<>();
+
     private void add(String id, String row) {
         link(row);
         if (records.containsKey(id)) {
             if (row.equals(records.get(id))) return;
-            String alternate = UUID.randomUUID().toString().replace("-","").substring(0,24);
+            // A retry after a successful root write must find the same copy.
+            // The seed contains only the original opaque ID and an ordinal.
+            String alternate;
+            for (int n=0;;n++) {
+                String seed="alsayed-conflict:"+id+":"+n;
+                alternate=UUID.nameUUIDFromBytes(seed.getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+                        .toString().replace("-","").substring(0,24);
+                if (reserved.contains(alternate)) continue;
+                if (!records.containsKey(alternate)) break;
+                if (row.equals(records.get(alternate)) && "both".equals(modes.get(alternate))) {
+                    aliases.put(id,alternate);
+                    return;
+                }
+            }
             aliases.put(id,alternate);
             id=alternate;
         }
@@ -59,6 +74,8 @@ final class ProfileMerge {
     }
 
     void merge(Map<String,String> local, Set<String> linked, Map<String,String> before) {
+        reserved.addAll(local.keySet());
+        reserved.addAll(linked);
         // Root edits and web-panel edits win for untouched entries. Only explicit
         // VPN tombstones can remove a root file. Never infer deletion from absence.
         for (Map.Entry<String,String> e : before.entrySet()) {
@@ -84,6 +101,7 @@ final class ProfileMerge {
         // which already coexist within one list or compare by IP alone.
         Set<String> available = new TreeSet<>(records.keySet());
         available.removeAll(linked);
+        available.removeAll(aliases.values());
         available.removeAll(local.keySet());
         for (Map.Entry<String,String> e : local.entrySet()) {
             String id=e.getKey(), row=e.getValue();

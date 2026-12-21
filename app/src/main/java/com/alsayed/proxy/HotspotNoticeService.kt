@@ -51,10 +51,15 @@ class HotspotNoticeService : Service() {
                 lines.any { it.startsWith("DOWN ") } -> R.string.dashboard_status_warn
                 else -> R.string.dashboard_status_on
             }
-            val count = if ("HS_END" !in lines || "HS_V1" !in lines) -1 else lines.asSequence()
-                .filter { it.startsWith("CLIENT ") }.map { it.substringAfter(' ').substringBefore(' ') }
-                .distinct().count()
-            return state to count
+            return state to deviceCount(lines)
+        }
+
+        internal fun deviceCount(lines: List<String>): Int {
+            if ("HS_END" !in lines || "HS_V1" !in lines) return -1
+            val reported = lines.firstOrNull { it.startsWith("HS_TOTAL ") }
+                ?.substringAfter(' ')?.toIntOrNull()?.takeIf { it >= 0 }
+            return reported ?: lines.asSequence().filter { it.startsWith("CLIENT ") }
+                .map { it.substringAfter(' ').substringBefore(' ') }.distinct().count()
         }
     }
 

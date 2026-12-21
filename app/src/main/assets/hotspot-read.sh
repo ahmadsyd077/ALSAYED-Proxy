@@ -51,7 +51,7 @@ confirm() {
   if printf '%s\n' "$reply" | awk -v mac="$3" -v addr="$2" '
    {line=toupper($0); if (index(line,"REPLY FROM " addr " [" mac "]")) matched=1}
    END {exit !matched}'; then
-   echo "$3"; return
+   echo "VERIFIED $3"; return
   fi
   case "$reply" in
    *'reply from'*|*'Reply from'*|*'Received '*|*'received '*) return;;
@@ -134,32 +134,63 @@ read_dashboard() {
   lo|.|..|-*|*[!A-Za-z0-9_.-]*) return 1;;
  esac
  if live=$(stations "$iface"); then
-  echo 'HS_SOURCE station'
+  source=station
  else
   live=$(neighbours "$iface") || return 1
   if printf '%s\n' "$live" | grep -qx FALLBACK; then
-   echo 'HS_SOURCE neighbor'
+   source=neighbor
   elif [ -x "$BB" ] && "$BB" --list 2>/dev/null | grep -qx arping; then
-   echo 'HS_SOURCE arp'
+   source=arp
   else
-   echo 'HS_SOURCE neighbor'
+   source=neighbor
   fi
  fi
- if [ "$HS_COMPARE" = 1 ]; then
-  echo "HS_ANDROID $(android_count "$iface")"
+ # Consult Android when identities are missing or depend on the neighbour
+ # cache. A count alone never identifies which device owns a saved route.
+ total=unknown
+ if [ "$HS_COMPARE" = 1 ] || [ "$source" != station ] || [ -z "$live" ]; then
+  total=$(android_count "$iface")
  fi
+ if [ "$HS_COMPARE" = 1 ]; then echo "HS_ANDROID $total"; fi
+ case "$total" in
+  ''|*[!0-9]*) total=unknown;;
+  0) live=; source=android;;
+  *)
+   if [ "$source" = station ] && [ -z "$live" ]; then
+    # An empty driver response can coexist with an active Android AP.
+    # Do not fill missing slots with unverified cached addresses.
+    replies=$(neighbours "$iface") || replies=
+    live=$(printf '%s\n' "$replies" | awk '$1=="VERIFIED"{print $2}')
+    source=android
+   fi;;
+ esac
+ if [ "$total" != unknown ]; then echo "HS_TOTAL $total"; fi
+ echo "HS_SOURCE $source"
  # Join by MAC. The meter is optional and can outlive an association.
  {
   if printf '%s\n' "$snapshot" | grep -qx HS_ON; then
    printf '%s\n' "$snapshot" | awk '$1=="CLIENT" && NF==4 {print "M",toupper($2),$3,$4}'
   fi
   printf '%s\n' "$live"
- } | awk '
+ } | awk -v total="$total" '
+  $1=="VERIFIED" {verified[$2]=1; $0=$2}
   $1=="M" {meter[$2]=$3 " " $4; next}
   NF==1 && length($1)==17 && $1~/^[0-9A-F][02468ACE]:/ && $1!="00:00:00:00:00:00" {
    if(split($1,m,":")!=6) next
    for(i=1;i<=6;i++) if(m[i]!~/^[0-9A-F][0-9A-F]$/) next
-   if(!seen[$1]++) print "CLIENT",$1,($1 in meter ? meter[$1] : "- -")
+   if(!seen[$1]++) ids[++count]=$1
+  }
+  END {
+   # Never guess a subset from a list larger than the reported AP count.
+   if(total!="unknown" && count>total+0) {
+    for(i=1;i<=count;i++) if(ids[i] in verified) confirmed++
+    if(confirmed>total+0) exit 0
+    onlyVerified=1
+   }
+   for(i=1;i<=count;i++) {
+    key=ids[i]
+    if(!onlyVerified || key in verified) print "CLIENT",key,(key in meter ? meter[key] : "- -")
+   }
   }' || return 1
  echo HS_END
 }

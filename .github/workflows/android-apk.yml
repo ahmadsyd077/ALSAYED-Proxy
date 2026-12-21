@@ -1,139 +1,36 @@
-name: Android 15 audit of APK from build 90
+name: Routing and profile regression checks without APK
 on:
   push:
     branches: ["upgrade/audit-064-509781b"]
 permissions:
-  actions: read
   contents: read
 jobs:
-  android:
+  tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 12
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
-          run-id: 50888709676
-          github-token: ${{ github.token }}
-          name: ALSAYED-Proxy-debug-APK
-          path: app/build/outputs/apk/debug/
-
-      - name: Android 15 emulator smoke test on disposable Actions runner
-        timeout-minutes: 10
+          distribution: temurin
+          java-version: '17'
+      - name: Presence and sync regression checks
         run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          test -e /dev/kvm
-          sudo chown "$(id -u)" /dev/kvm
-          sdkmanager "emulator" "system-images;android-35;default;x86_64" >/dev/null
-          export ANDROID_AVD_HOME="$HOME/.android/avd" ANDROID_USER_HOME="$HOME/.android"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n audit --path "$ANDROID_AVD_HOME/audit.avd" -k "system-images;android-35;default;x86_64" --force --device pixel_5
-          test -f "$ANDROID_AVD_HOME/audit.avd/config.ini"
-          printf 'avd.ini.encoding=UTF-8\npath=%s/audit.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/audit.ini"
-          emulator -list-avds
-          adb start-server
-          emulator -avd audit -no-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader -memory 2048 > "$RUNNER_TEMP/avd.log" 2>&1 &
-          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
-          timeout 55 adb wait-for-device || { tail -15 "$RUNNER_TEMP/avd.log"; exit 1; }
-          for i in $(seq 1 100); do
-            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
-            sleep 2
-          done
-          adb shell input keyevent 82
-          adb install -r app/build/outputs/apk/debug/app-debug.apk
-          adb shell am start -W -n com.alsayed.proxy/.StudioActivity
-          python3 - <<'PY'
-          import subprocess as sp,time,re,xml.etree.ElementTree as ET
-          def shell(*cmd):
-              return sp.check_output(['adb','shell',*cmd],text=True,timeout=25)
-          def check(label,tap=False):
-              for i in range(4):
-                  time.sleep(1)
-                  try:
-                      shell('uiautomator','dump','/data/local/tmp/audit.xml')
-                      xml=ET.fromstring(shell('cat','/data/local/tmp/audit.xml'))
-                      hits=[x for x in xml.iter('node') if label in [x.get('text'),x.get('content-desc')]]
-                      if not hits: continue
-                      if tap:
-                          a,b,c,d=map(int,re.findall(r'\d+',hits[-1].get('bounds')))
-                          shell('input','tap',str((a+c)//2),str((b+d)//2))
-                      print("ANDROID OK",label,flush=True)
-                      return
-                  except Exception: pass
-              print("ANDROID UNCONFIRMED",label,flush=True)
-          check("AlSayed Proxy")
-          check("Hotspot",True)
-          check("Enable routing with root")
-          check("Settings",True)
-          check("Connection mode")
-          check("VPN DNS server")
-          check("App Routing",True)
-          check("Proxy only")
-          check("Bypass")
-          shell("input","keyevent","4")
-          check("Proxy injection",True)
-          check("App Routing")
-          check("VPN",True)
-          time.sleep(3)
-          shell("uiautomator","dump","/data/local/tmp/audit.xml")
-          if 'text="Continue"' in shell('cat','/data/local/tmp/audit.xml'):
-              check("Continue",True)
-          check("VPN DNS server")
-          PY
-          adb root
-          adb wait-for-device
-          adb shell id -u
-          apk=$(adb shell pm path com.alsayed.proxy | head -1 | tr -d '\r' | cut -d: -f2)
-          test -n "$apk"
-          adb shell service check tethering
-          # Use the packaged startup script against the Android Wi-Fi service
-          # and a stub route endpoint. Never send real traffic to a proxy.
-          adb shell mkdir -p /data/local/tmp/hstest/bin
-          unzip -p app/build/outputs/apk/debug/app-debug.apk assets/hotspot-start.sh |
-            sed 's|^BASE=.*|BASE=/data/local/tmp/hstest|' > "$RUNNER_TEMP/hstest.sh"
-          adb push "$RUNNER_TEMP/hstest.sh" /data/local/tmp/hstest/start.sh
-          adb shell "sh -s -- '$apk'" <<'DEVICE'
           set -e
-          cd /data/local/tmp/hstest
-          echo '#!/system/bin/sh
-          echo 1' > bin/settings
-          touch sing-box
-          chmod 700 bin/settings sing-box
-          cat > tool.sh <<'CORE'
-          [ "$1" = hs-start ] || exit 1
-          [ "$(cat)" = '1 block' ] || exit 1
-          dumpsys tethering | grep ' - TetheredState' || exit 1
-          echo 'ANDROID OK reached mocked core after tether'
-          if [ -f fail ]; then exit 1; fi
-          CORE
-          apk=$1
-          call_start() {
-           echo '1 block' | sh -c "$(cat start.sh)" hs-start "$apk" ''
-          }
-          idle() {
-           for i in $(seq 1 20); do
-             if ! dumpsys tethering | grep -q ' - TetheredState'; then return 0; fi
-             sleep 1
-           done
-           return 1
-          }
-          idle
-          touch fail
-          if call_start; then exit 1; fi
-          idle
-          echo 'ANDROID OK no tether after simulated failure'
-          rm fail
-          call_start
-          dumpsys tethering | grep ' - TetheredState'
-          echo 'ANDROID OK automatic AP start'
-          touch fail
-          if call_start; then exit 1; fi
-          dumpsys tethering | grep ' - TetheredState'
-          echo 'ANDROID OK pre-existing AP preserved'
-          CLASSPATH="$apk" timeout 20 app_process /system/bin com.alsayed.proxy.HotspotPower rollback
-          idle
-          for f in iptables ip6tables; do
-            if "$f" -S | grep -q ASH_START; then exit 1; fi
-          done
-          echo 'ANDROID OK stopped and startup guards removed'
-          DEVICE
-          adb logcat -b crash -d | grep -E 'FATAL EXCEPTION|Process: com.alsayed.proxy|Caused by:' | tail -10 || true
+          sh -n app/src/main/assets/hotspot-read.sh
+          sh -n app/src/main/assets/profile-bridge.sh
+          sh tests/hotspot-presence-test.sh
+          sh tests/profile-sync-test.sh
+          sh tests/tether-test.sh
+          sh tests/transport-test.sh
+          mkdir -p "$RUNNER_TEMP/test"
+          javac -d "$RUNNER_TEMP/test" app/src/main/java/com/alsayed/proxy/{ProfileLink,ProfileMerge,RoutingList,PhoneRouting,TunnelConfig}.java tests/{ProfileMergeTest,ModeAudit}.java
+          java -ea -cp "$RUNNER_TEMP/test" com.alsayed.proxy.ProfileMergeTest
+          sh tests/audit-063.sh
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Check Kotlin types and resources only
+        run: |
+          gradle :app:compileDebugKotlin --no-daemon
+          test -z "$(find app/build -iname '*.apk' -print -quit)"

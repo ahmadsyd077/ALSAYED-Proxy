@@ -33,6 +33,15 @@ public final class ProfileMergeTest {
         ProfileMerge web=read(row(a,z));
         web.merge(Map.of(a,y),Set.of(a),Map.of(a,x));
         assert web.records.get(a).equals(z) && web.records.get(web.aliases.get(a)).equals(y);
+        String alias=web.aliases.get(a);
+        ProfileMerge replay=read(row(a,z)+"ROW|"+alias+"|both|"+y+"\n");
+        replay.merge(Map.of(a,y),Set.of(a),Map.of(a,x));
+        assert replay.writes.length()==0 && replay.records.size()==2 && alias.equals(replay.aliases.get(a));
+        ProfileMerge occupied=read(row(a,z)+"ROW|"+alias+"|both|"+x+"\n");
+        occupied.merge(Map.of(a,y),Set.of(a),Map.of(a,x));
+        assert occupied.records.size()==3 && occupied.records.get(alias).equals(x);
+        assert occupied.records.get(occupied.aliases.get(a)).equals(y);
+        System.out.println("PASS: interrupted conflict sync reuses alias and preserves occupied IDs");
         ProfileMerge fromRoot=read(row(a,z));
         fromRoot.merge(Map.of(a,x,b,y),Set.of(a,b),Map.of());
         assert fromRoot.records.equals(Map.of(a,z)) && fromRoot.writes.length()==0;
