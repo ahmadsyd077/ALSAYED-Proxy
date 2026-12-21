@@ -7,7 +7,7 @@ export PATH="$B/bin:/data/adb/ksu/bin:/system/bin:/system/xbin"
 BIN="$B/sing-box"
 CFG="$B/config.json"
 mode="$1"
-case "$mode" in ''|--snapshot|--probe) ;; *) echo 'ERROR=invalid_mode'; exit 2;; esac
+case "$mode" in ''|--snapshot|--probe|--compare) ;; *) echo 'ERROR=invalid_mode'; exit 2;; esac
 [ "$(id -u)" = 0 ] || { echo 'ERROR=root_required'; exit 1; }
 field(){ printf '%s=%s\n' "$1" "$2"; }
 flag(){
@@ -17,6 +17,59 @@ flag(){
 count(){
  printf '%s\n' "$1" | awk -v p="$2" '$0 ~ p {n++} END {print n+0}'
 }
+# Sample socket states by UID. Never emit addresses, ports or raw resolver history.
+if [ "$mode" = --compare ]; then
+ private_mode(){ settings get global private_dns_mode 2>/dev/null || echo unknown; }
+ google_mode(){
+  case "$(private_mode)" in
+   off) echo off;;
+   hostname) if [ "$(settings get global private_dns_specifier 2>/dev/null)" = dns.google ]; then echo google; else echo other; fi;;
+   *) echo other;;
+  esac
+ }
+ before=$(google_mode)
+ field dns_mode "$before"
+ [ "$before" != other ] || exit 1
+ [ -f "$B/active" ] && [ ! -f "$B/transition" ] &&
+  iptables -t mangle -C OUTPUT -j ASPT_OUT 2>/dev/null || { field status disconnected; exit 1; }
+ users=$(pm list users 2>/dev/null | sed -n 's/.*UserInfo{\([0-9][0-9]*\):.*/\1/p')
+ ids=$(
+  for u in $users; do
+   pm list packages -U --user "$u" 2>/dev/null
+  done | awk '$1 ~ /^package:com[.](android[.](vending|providers[.]downloads)|google[.]android[.](gms|gsf))$/ && $2 ~ /^uid:[0-9]+$/ {
+   sub(/^uid:/,"",$2); if (!seen[$2]++) print $2 ":" ($1=="package:com.android.vending"?"store":($1=="package:com.android.providers.downloads"?"downloads":"services"))
+  }'
+ )
+ [ -n "$ids" ] || exit 1
+ (
+  for i in 1 2 3 4 5 6 7 8; do
+   echo SAMPLE
+   for f in tcp tcp6 udp udp6; do
+    case "$f" in tcp*) kind=TCP;; *) kind=UDP;; esac
+    echo "$kind"
+    if ! cat "/proc/net/$f" 2>/dev/null; then echo MISSING; fi
+   done
+   [ "$i" = 8 ] || sleep 1
+  done
+ ) | awk -v ids="$ids" '
+ BEGIN {n=split(ids,a,"\n"); for(i=1;i<=n;i++){split(a[i],b,":"); group[b[1]]=b[2]; found[b[2]]=1}}
+ /^SAMPLE/ {sample++;next}
+ /^(TCP|UDP)$/ {kind=$1;next}
+ /^MISSING/ {missing=1;next}
+ $1 ~ /^[0-9]+:$/ && ($8 in group) {
+  g=group[$8]; key=g SUBSEP sample
+  if(kind=="TCP" && $4=="01" && ++est[key]>peak[g]) peak[g]=est[key]
+  if(kind=="TCP" && $4=="02" && ++syn[key]>waits[g]) waits[g]=syn[key]
+  if(kind=="UDP" && ++udp[key]>datagrams[g]) datagrams[g]=udp[key]
+ }
+ END {
+  print "socket_tables=" (missing?"partial":"complete")
+  for(g in found) print g "=" (peak[g]+0) "/" (waits[g]+0) "/" (datagrams[g]+0)
+ }'
+ [ "$before" = "$(google_mode)" ] && [ -f "$B/active" ] && [ ! -f "$B/transition" ] || exit 1
+ field status complete
+ exit 0
+fi
 echo 'ALSayED P0 REPORT v1'
 field 'mode' "$mode"
 field 'android_sdk' "$(getprop ro.build.version.sdk)"

@@ -204,4 +204,24 @@
     <string name="settings_network">Network and routing</string>
     <string name="settings_enable">Enabled</string>
     <string name="settings_failed">Could not read settings. Check root access and the core version.</string>
+    <string name="pc_compare">Compare Play downloads</string>
+    <string name="pc_off">1 of 2 · Turn Private DNS off</string>
+    <string name="pc_on">2 of 2 · Set Private DNS to dns.google</string>
+    <string name="pc_hint">Keep the same proxy and network. Retry the download in Play, then return here immediately.</string>
+    <string name="pc_start">Measure connections</string>
+    <string name="pc_wait">Sampling connections for about 10 seconds…</string>
+    <string name="pc_error">Check root, proxy connection and the requested Private DNS mode, then retry.</string>
+    <string name="pc_reset">Start over</string>
+    <string name="pc_legend">Peak sockets per group across users · TCP connected / connecting / UDP. Shared UIDs may include other apps. Counts do not prove download success.</string>
+    <string name="pc_partial">Incomplete readings</string>
+    <string name="pc_store">Play Store</string>
+    <string name="pc_services">Google services</string>
+    <string name="pc_downloads">Download manager</string>
+    <string name="pc_advanced">Other diagnostic tools</string>
+    <string name="pc_done">Comparison complete</string>
+    <string name="pc_cols">Private DNS off  →  dns.google</string>
+    <string name="pc_outcome">Did the download start?</string>
+    <string name="pc_yes">Started</string>
+    <string name="pc_no">Stuck</string>
+    <string name="pc_other">Unsure</string>
 </resources>

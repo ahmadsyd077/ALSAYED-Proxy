@@ -204,4 +204,24 @@
     <string name="settings_network">الشبكة والتوجيه</string>
     <string name="settings_enable">تفعيل التجاوز</string>
     <string name="settings_failed">تعذّرت قراءة الإعدادات. تحقّق من صلاحية الروت وإصدار المحرك.</string>
+    <string name="pc_compare">مقارنة تنزيلات Google Play</string>
+    <string name="pc_off">١ من ٢ · أوقف DNS الخاص</string>
+    <string name="pc_on">٢ من ٢ · اضبط DNS الخاص على dns.google</string>
+    <string name="pc_hint">أبقِ الشبكة والبروفايل كما هما. أعد محاولة التنزيل في المتجر ثم ارجع إلى هنا فورًا.</string>
+    <string name="pc_start">قياس الاتصالات</string>
+    <string name="pc_wait">جارٍ قياس الاتصالات لنحو ١٠ ثوانٍ…</string>
+    <string name="pc_error">تحقق من الروت واتصال البروكسي ووضع DNS الخاص المطلوب ثم أعد المحاولة.</string>
+    <string name="pc_reset">بدء مقارنة جديدة</string>
+    <string name="pc_legend">أعلى عدد اتصالات لكل مجموعة عبر المستخدمين بالترتيب التالي\nTCP متصل / قيد الاتصال / UDP\nقد تشمل المجموعة تطبيقات تشترك في المعرّف. الأعداد لا تثبت نجاح التنزيل.</string>
+    <string name="pc_partial">قراءات غير مكتملة</string>
+    <string name="pc_store">المتجر</string>
+    <string name="pc_services">خدمات Google</string>
+    <string name="pc_downloads">مدير التنزيل</string>
+    <string name="pc_advanced">أدوات تشخيص أخرى</string>
+    <string name="pc_done">اكتملت المقارنة</string>
+    <string name="pc_cols">من إيقاف DNS الخاص إلى تشغيل dns.google</string>
+    <string name="pc_outcome">هل بدأ التنزيل؟</string>
+    <string name="pc_yes">بدأ التنزيل</string>
+    <string name="pc_no">معلّق</string>
+    <string name="pc_other">غير متأكد</string>
 </resources>
