@@ -145,6 +145,20 @@ class StudioActivity : ComponentActivity() {
     private var hotspotAccess by mutableStateOf(false)
     private var hotspotDenied by mutableStateOf(false)
     private var routingRevision by mutableIntStateOf(0)
+    private val legalPrefs by lazy { getSharedPreferences("legal-choices", MODE_PRIVATE) }
+    private var termsState by mutableStateOf(ConsentState(0, 0, false, 0))
+
+    private fun saveConsent(checked: Boolean, share: Boolean) {
+        val first = !termsState.accepted()
+        val next = termsState.save(checked, share, System.currentTimeMillis())
+        legalPrefs.edit().putInt("version", ConsentState.VERSION)
+            .putLong("accepted-at", next.acceptedAt)
+            .putBoolean("share-selected", next.sharing)
+            .putLong("sharing-changed-at", next.sharingChangedAt).apply()
+        termsState = next
+        if (first && resumed) resumeDashboard()
+    }
+
     private val uiPrefs by lazy { getSharedPreferences("alsayed-ui", MODE_PRIVATE) }
     private val selectionKey = "shared_profile_id"
     private val connected get() = if (vpnMode) PhoneVpnService.profile.isNotEmpty() else rootConnected
@@ -314,6 +328,8 @@ class StudioActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        termsState = ConsentState(legalPrefs.getInt("version", 0), legalPrefs.getLong("accepted-at", 0),
+            legalPrefs.getBoolean("share-selected", false), legalPrefs.getLong("sharing-changed-at", 0))
         tab = savedInstanceState?.getInt("page")?.coerceIn(0, 2)
             ?: if (intent.action == HotspotNoticeService.OPEN) 1 else 0
         savedInstanceState?.let { saved ->
@@ -363,7 +379,10 @@ class StudioActivity : ComponentActivity() {
                     window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
                 }
             }
-            MaterialTheme(colorScheme = palette) { AppContent() }
+            MaterialTheme(colorScheme = palette) {
+                if (termsState.accepted()) AppContent()
+                else TermsWelcome(onAccept = ::saveConsent, onExit = { finish() })
+            }
         }
     }
 
@@ -463,6 +482,10 @@ class StudioActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!termsState.accepted()) {
+            tab = if (intent.action == HotspotNoticeService.OPEN) 1 else 0
+            return
+        }
         if (intent.action == HotspotNoticeService.OPEN) {
             if (tab != 1) selectTab(1) else if (!busy) readHotspot()
             return
@@ -477,6 +500,10 @@ class StudioActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (termsState.accepted()) resumeDashboard()
+    }
+
+    private fun resumeDashboard() {
         syncNoticePermission()
         routingRevision++
         if (returningFromWeb) refreshPanelNotice = true
@@ -1462,6 +1489,13 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun SettingsScreen() {
+        var reviewTerms by rememberSaveable { mutableStateOf(false) }
+        if (reviewTerms) {
+            TermsDocument(termsState.sharing, close = { reviewTerms = false }) { share ->
+                saveConsent(true, share)
+                reviewTerms = false
+            }
+        }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp).padding(top = 6.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1620,6 +1654,8 @@ class StudioActivity : ComponentActivity() {
                     else operate("check") { dialog = report.take(4000) }
                 }
             }
+            ActionCard(stringResource(R.string.terms_title), stringResource(R.string.terms_preferences),
+                Icons.Rounded.Security) { reviewTerms = true }
             Text(stringResource(R.string.dashboard_title) + "  ·  " + BuildConfig.VERSION_NAME,
                 Modifier.fillMaxWidth().padding(vertical = 8.dp), textAlign = TextAlign.Center, color = Secondary, fontSize = 12.sp)
             Spacer(Modifier.height(12.dp))
