@@ -654,7 +654,7 @@ options_save(){
 apply_options(){
  [ -f "$BASE/network-options" ] || return 0
  options_read || return 1
- awk -v bits="$options" '
+ awk -v bits="$options" -v transportReject="$(grep -Ec '^   \{"network":"(udp|tcp)","action":"reject"\}' "$1")" '
  BEGIN {block=substr(bits,1,1)+0; sniff=substr(bits,2,1)+0; fast=substr(bits,3,1)+0}
  /^  "tcp_fast_open":true,$/ {next}
  /^  "version":"5",$/ {
@@ -666,12 +666,15 @@ apply_options(){
  /^   \{"network":"udp","action":"sniff","sniffer":\["quic"\]\},$/ {next}
  /^   \{"protocol":"quic","action":"reject"\},$/ {next}
  /^   \{("protocol":"dns"|"port":53),"action":"hijack-dns"\},?$/ {
+  # Rebuild legacy and current rule sets once, including after reconnect.
+  if(dns && /"protocol":"dns"/) next
   dns++
+  tail=(transportReject ? "," : "")
+  print "   {\"port\":53,\"action\":\"hijack-dns\"}" ((sniff || block) ? "," : tail)
   if(sniff) print "   {\"action\":\"sniff\"},"
   else if(block) print "   {\"network\":\"udp\",\"action\":\"sniff\",\"sniffer\":[\"quic\"]},"
-  if(block) print "   {\"protocol\":\"quic\",\"action\":\"reject\"},"
-  matchkey=(sniff ? "\"protocol\":\"dns\"" : "\"port\":53")
-  print "   {" matchkey ",\"action\":\"hijack-dns\"}" ($0~/,$/ ? "," : "")
+  if(block) print "   {\"protocol\":\"quic\",\"action\":\"reject\"}" (sniff ? "," : tail)
+  if(sniff) print "   {\"protocol\":\"dns\",\"action\":\"hijack-dns\"}" tail
   next
  }
  {print}

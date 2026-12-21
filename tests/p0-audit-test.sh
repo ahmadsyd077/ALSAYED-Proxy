@@ -24,8 +24,9 @@ esac
 MOCK
  chmod +x "$tmp/bin/$c"
 done
-printf '%s\n' '{"password":"fixture-secret","type":"https","detour":"proxy","strategy":"ipv4_only","action":"hijack-dns"}' > "$tmp/core/config.json"
+printf '%s\n' '{"password":"fixture-secret","type":"https","detour":"proxy","strategy":"ipv4_only","rules":[{"port":53,"action":"hijack-dns"}]}' > "$tmp/core/config.json"
 sh "$tmp/audit.sh" --snapshot > "$tmp/report"
+grep -Fx 'config_dns_port53=yes' "$tmp/report"
 grep -Fx 'private_dns_hostname=dns.google' "$tmp/report"
 grep -Fx 'policy_rule_count=1' "$tmp/report"
 grep -Fx 'local_route_count=1' "$tmp/report"

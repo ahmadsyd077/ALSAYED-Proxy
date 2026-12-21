@@ -44,6 +44,7 @@ if [ -f "$CFG" ]; then
  flag config_doh grep -Eq '"type"[[:space:]]*:[[:space:]]*"https"' "$CFG"
  flag config_dns_proxy_detour grep -Eq '"detour"[[:space:]]*:[[:space:]]*"proxy"' "$CFG"
  flag config_ipv4_only grep -Eq '"strategy"[[:space:]]*:[[:space:]]*"ipv4_only"' "$CFG"
+ flag config_dns_port53 grep -Fq '{"port":53,"action":"hijack-dns"}' "$CFG"
  flag config_dns_hijack grep -Eq '"action"[[:space:]]*:[[:space:]]*"hijack-dns"' "$CFG"
 fi
 echo '[Routing: presence checks, not end-to-end verification]'

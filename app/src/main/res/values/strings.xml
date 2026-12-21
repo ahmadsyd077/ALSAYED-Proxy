@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 <string name="audit_title">Google Play and network diagnostics</string>
-<string name="audit_explanation">Read-only snapshot. Active probes test the engine outbound, not actual Play Store downloads or leak safety. Reproduce the Play Store problem and take a comparison snapshot.</string>
+<string name="audit_explanation">Active probes test the proxy and resolve play.googleapis.com using this app’s Android network settings. The lookup may bypass the proxy depending on routing. This does not verify Play Store downloads or leak safety.</string>
 <string name="audit_snapshot">Capture network snapshot</string>
 <string name="audit_probes">Run engine outbound probes</string>
 <string name="audit_copy">Copy report</string>

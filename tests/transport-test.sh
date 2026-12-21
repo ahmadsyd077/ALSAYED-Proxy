@@ -38,6 +38,7 @@ import json, sys
 c=json.load(open(sys.argv[1]))
 mode=sys.argv[2]
 rules=c["route"]["rules"]
+assert rules.pop(0)==dict(port=53,action='hijack-dns')
 assert rules[1]["action"]=="hijack-dns"
 assert rules[2:]==([{"network":{"tcp":"udp","udp":"tcp"}[mode],"action":"reject"}] if mode in ("tcp","udp") else [])
 assert c["outbounds"][0].get("udp_over_tcp",False) is (mode=="uot")
@@ -157,12 +158,13 @@ out=c['outbounds'][0]
 assert out.get('tcp_fast_open',False)==fast
 assert out.get('udp_over_tcp',False)==(mode=='uot')
 rules=c['route']['rules']
+assert rules.pop(0)==dict(port=53,action='hijack-dns')
 if sniff:
  assert rules.pop(0)==dict(action='sniff')
 elif block:
  assert rules.pop(0)==dict(network='udp',action='sniff',sniffer=['quic'])
 if block: assert rules.pop(0)==dict(protocol='quic',action='reject')
-assert rules.pop(0)==(dict(protocol='dns',action='hijack-dns') if sniff else dict(port=53,action='hijack-dns'))
+if sniff: assert rules.pop(0)==dict(protocol='dns',action='hijack-dns')
 assert rules==([dict(network={'tcp':'udp','udp':'tcp'}[mode],action='reject')] if mode in ['tcp','udp'] else [])
 PY
  done

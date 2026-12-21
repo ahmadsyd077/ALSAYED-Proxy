@@ -65,10 +65,30 @@ class NetworkAuditActivity : Activity() {
         CoreClient(this).execute("sh '" + file.absolutePath + "' " + mode, seconds = if (active) 280 else 120) { result ->
             file.delete()
             if (isFinishing || isDestroyed) return@execute
-            running = false; snapshot.isEnabled = true; probes.isEnabled = true
-            lastReport = result.output
-            report.text = lastReport.ifBlank { getString(R.string.audit_unavailable) }
-            copy.isEnabled = lastReport.isNotBlank()
+            if (active) {
+                // Resolve as this app, never as root. Do not report addresses.
+                Thread {
+                    val dns = try {
+                        val answers = java.net.InetAddress.getAllByName("play.googleapis.com")
+                        if (answers.any { it is java.net.Inet4Address }) "ipv4_available" else "no_ipv4"
+                    } catch (_: java.net.UnknownHostException) {
+                        "resolution_failed"
+                    } catch (_: SecurityException) {
+                        "permission_denied"
+                    }
+                    runOnUiThread {
+                        finishReport("app_dns_play_googleapis=$dns\n" + result.output)
+                    }
+                }.start()
+            } else finishReport(result.output)
         }
+    }
+
+    private fun finishReport(output: String) {
+        if (isFinishing || isDestroyed) return
+        running = false; snapshot.isEnabled = true; probes.isEnabled = true
+        lastReport = output
+        report.text = lastReport.ifBlank { getString(R.string.audit_unavailable) }
+        copy.isEnabled = lastReport.isNotBlank()
     }
 }
