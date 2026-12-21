@@ -310,4 +310,17 @@
     <string name="hs_notice_title">توجيه نقطة البث</string>
     <string name="hs_notice_count">عدد الأجهزة · %1$d</string>
     <string name="hs_notice_blocked">مسار VPN محظور</string>
+    <string name="mode_title">وضع الاتصال</string>
+    <string name="mode_vpn">VPN</string>
+    <string name="mode_inject">حقن Proxy</string>
+    <string name="mode_vpn_hint">يعمل دون روت ببروفايلات SOCKS5 مستقلة. لاستخدام بروفايل موجود، انسخ رابطه من وضع الحقن ثم الصقه هنا. توجيه نقطة البث والإعدادات المتقدمة متاحة في وضع الحقن.</string>
+    <string name="mode_root_hint">يستخدم الروت ومحرك البروكسي الحالي. اختر VPN للاتصال دون روت.</string>
+    <string name="mode_disconnect">افصل اتصال الهاتف وأوقف توجيه نقطة البث قبل تغيير الوضع.</string>
+    <string name="vpn_denied">لم يُمنح إذن VPN. اضغط اتصال للمحاولة مجددًا.</string>
+    <string name="vpn_profile_failed">تعذّرت قراءة بروفايل VPN أو حفظه. تحقّق من رابط SOCKS5 وبيانات الدخول.</string>
+    <string name="vpn_running">VPN نشط</string>
+    <string name="vpn_stopping">جارٍ الفصل…</string>
+    <string name="vpn_failed">توقّف VPN. تحقّق من البروفايل والإذن ثم أعد الاتصال.</string>
+    <string name="vpn_confirm">هل تريد توجيه اتصال الهاتف عبر %1$s؟ قد يُستبدل أي VPN نشط آخر. يجب أن يدعم البروكسي UDP لعمل DNS.</string>
+    <string name="vpn_transport">SOCKS5 · TCP + UDP · IPv4\nيمرّ DNS عبر النفق باستخدام 8.8.8.8.</string>
 </resources>

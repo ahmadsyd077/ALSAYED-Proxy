@@ -139,7 +139,47 @@ class StudioActivity : ComponentActivity() {
     private lateinit var core: CoreClient
     private var tab by mutableIntStateOf(0)
     private var busy by mutableStateOf(false)
-    private var connected by mutableStateOf(false)
+    private var rootConnected by mutableStateOf(false)
+    private var vpnMode = false
+    private val uiPrefs by lazy { getSharedPreferences("alsayed-ui", MODE_PRIVATE) }
+    private val selectionKey get() = if (vpnMode) "chosen_vpn" else "chosen_profile"
+    private val connected get() = if (vpnMode) PhoneVpnService.profile.isNotEmpty() else rootConnected
+    private val vpnProfiles by lazy { VpnProfiles(applicationContext) }
+    private var pendingVpn = ""
+    private val consent = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val id = pendingVpn
+        pendingVpn = ""
+        if (vpnMode && id.isNotEmpty() && result.resultCode == RESULT_OK && chosenId == id) {
+            PhoneVpnService.connect(this, id)
+        } else if (vpnMode) dialog = getString(R.string.vpn_denied)
+    }
+
+    private fun startVpn(id: String) {
+        if (!vpnMode || connected || pendingVpn.isNotEmpty()) return
+        try {
+            val permission = android.net.VpnService.prepare(this)
+            if (permission == null) PhoneVpnService.connect(this, id)
+            else {
+                pendingVpn = id
+                consent.launch(permission)
+            }
+        } catch (_: RuntimeException) {
+            pendingVpn = ""
+            dialog = getString(R.string.vpn_denied)
+        }
+    }
+
+    private fun changeMode(mode: String) {
+        if (busy || pendingVpn.isNotEmpty() || (mode == "vpn") == vpnMode) return
+        if (connected || hotspotState in listOf("on", "changed", "repair")) {
+            dialog = getString(R.string.mode_disconnect)
+            return
+        }
+        uiPrefs.edit().putString("connection_mode", mode).apply()
+        recreate()
+    }
     private var installed by mutableStateOf(false)
     private var allowDirect by mutableStateOf(false)
     private var autoReconnect by mutableStateOf(false)
@@ -221,6 +261,7 @@ class StudioActivity : ComponentActivity() {
     private var privateWebUrl by mutableStateOf<String?>(null)
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("vpn_request", pendingVpn)
         outState.putInt("page", tab)
         if (hsDirty) {
             outState.putStringArrayList("routeMacs", ArrayList(hsDraft.keys))
@@ -244,7 +285,19 @@ class StudioActivity : ComponentActivity() {
             }
         }
         core = CoreClient(this)
-        chosenId = getSharedPreferences("alsayed-ui", MODE_PRIVATE).getString("chosen_profile", "").orEmpty()
+        val mode = uiPrefs.getString("connection_mode", null) ?: run {
+            val first = if (uiPrefs.all.isEmpty()) "vpn" else "root"
+            uiPrefs.edit().putString("connection_mode", first).apply()
+            first
+        }
+        vpnMode = mode == "vpn"
+        if (vpnMode) {
+            if (tab == 1) tab = 0
+            pendingVpn = savedInstanceState?.getString("vpn_request").orEmpty()
+            installed = true
+            status = R.string.exit_ready
+        }
+        chosenId = uiPrefs.getString(selectionKey, "").orEmpty()
         allowDirect = ReconnectService.directAllowed(this)
         autoReconnect = ReconnectService.enabled(this)
         showDetails = ReconnectService.wantsDetails(this)
@@ -291,7 +344,7 @@ class StudioActivity : ComponentActivity() {
 
     private fun selectProfile(id: String) {
         chosenId = id
-        getSharedPreferences("alsayed-ui", MODE_PRIVATE).edit().putString("chosen_profile", id).apply()
+        uiPrefs.edit().putString(selectionKey, id).apply()
     }
     private var exitSample by mutableStateOf<ExitSample?>(null)
     private var checkingExit by mutableStateOf(false)
@@ -328,6 +381,7 @@ class StudioActivity : ComponentActivity() {
     private fun enterHome() {
         if (watchingHome) return
         watchingHome = true
+        if (vpnMode) { loadProfiles(); return }
         defaultNetwork = connectivity?.activeNetwork
         eventsRegistered = try {
             connectivity?.registerDefaultNetworkCallback(networkEvents, mainHandler) != null
@@ -364,7 +418,7 @@ class StudioActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == HotspotNoticeService.OPEN) {
+        if (!vpnMode && intent.action == HotspotNoticeService.OPEN) {
             if (tab != 1) selectTab(1) else if (!busy) readHotspot()
             return
         }
@@ -378,7 +432,7 @@ class StudioActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        syncNoticePermission()
+        if (!vpnMode) syncNoticePermission()
         if (returningFromWeb) refreshPanelNotice = true
         if (tab == 0) enterHome()
         else {
@@ -405,7 +459,7 @@ class StudioActivity : ComponentActivity() {
         checkingExit = true
         checkedSession = session
         checkedNetwork = defaultNetwork
-        core.profile("active-test", preferredId) { result ->
+        profile("active-test", preferredId) { result ->
             if (ticket != generation || isDestroyed) return@profile
             checkingExit = false
             val sample = ExitSample.parse(result)?.takeIf { session == null || it.sessionKey == session }
@@ -441,6 +495,7 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun refresh(force: Boolean = true) {
+        if (vpnMode) return
         if (force) clearSamples()
         val request = ++statusRequest
         core.status { r ->
@@ -448,7 +503,7 @@ class StudioActivity : ComponentActivity() {
             installed = !r.output.contains("CORE_MISSING")
             // Preserve the ability to stop an interrupted or unhealthy route.
             val lines = r.output.lineSequence().map { it.trim() }.toSet()
-            connected = r.ok && ("ACTIVE" in lines || "TRANSITION" in lines)
+            rootConnected = r.ok && ("ACTIVE" in lines || "TRANSITION" in lines)
             val processReady = "ENGINE_RUNNING" in lines
             val hooksReady = "ROUTING_PRESENT" in lines
             val ready = connected && "TRANSITION" !in lines && processReady && hooksReady
@@ -491,7 +546,7 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun readHotspot() {
-        if (hsLoading || isDestroyed) return
+        if (vpnMode || hsLoading || isDestroyed) return
         hsLoading = true
         val revision = hsRevision
         core.tether("read") { result ->
@@ -588,9 +643,15 @@ class StudioActivity : ComponentActivity() {
         }
     }
 
+    private fun profile(verb: String, id: String = "", payload: String? = null, done: (CoreReply) -> Unit) {
+        if (vpnMode) vpnProfiles.command(verb, id, payload, done)
+        else core.profile(verb, id, payload, done)
+    }
+
     private fun loadProfiles() {
         val request = ++profileRequest
-        core.profile("list-modes") { r ->
+        profile("list-modes") { r ->
+            if (!r.ok && vpnMode && !isDestroyed) dialog = getString(R.string.vpn_profile_failed)
             if (r.ok && request == profileRequest && !isDestroyed) {
                 entries = r.output.lineSequence().mapNotNull { line ->
                     val p = line.split('|')
@@ -605,6 +666,11 @@ class StudioActivity : ComponentActivity() {
     private fun actionProfile(verb: String, item: ProxyEntry) {
         if (busy) return
         busy = true
+        if (verb == "connect" && vpnMode) {
+            busy = false
+            startVpn(item.id)
+            return
+        }
         if (verb == "connect") {
             ReconnectService.beforeConnect(this)
             clearSamples()
@@ -612,7 +678,7 @@ class StudioActivity : ComponentActivity() {
         }
         val ticket = generation
         if (verb == "test") { manualChecks[item.id] = true; measurements.remove(item.id) }
-        core.profile(verb, item.id) { result ->
+        profile(verb, item.id) { result ->
             busy = false
             when (verb) {
                 "test" -> {
@@ -655,11 +721,12 @@ class StudioActivity : ComponentActivity() {
         val raw = host + ":" + port + if (keepAuth || user.isEmpty()) "" else ":" + user + ":" + pass
         if (busy) return
         busy = true
-        core.profile("save", id, name + "\n" + raw + "\n" + (if (keepAuth) "keep-auth" else "") + "\n" + transport + "\n") { r ->
+        profile("save", id, name + "\n" + raw + "\n" + (if (keepAuth) "keep-auth" else "") + "\n" + transport + "\n") { r ->
             busy = false
             if (r.ok && r.output.contains("PROFILE_SAVED")) {
                 form = false
                 editing = null
+                if (vpnMode && id.isEmpty()) selectProfile(r.output.substringAfter("PROFILE_SAVED "))
                 measurements.remove(id)
                 manualChecks.remove(id)
                 loadProfiles()
@@ -716,6 +783,7 @@ class StudioActivity : ComponentActivity() {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     NavigationBar(containerColor = Layer, tonalElevation = 0.dp) {
                         tabs.forEachIndexed { i, name ->
+                            if (vpnMode && i == 1) return@forEachIndexed
                             NavigationBarItem(
                                 selected = tab == i, onClick = { selectTab(i) },
                                 icon = { Icon(icons[i], null) },
@@ -812,7 +880,7 @@ class StudioActivity : ComponentActivity() {
             if (seenStop != stopVersion && watchingHome) refresh()
             seenStop = stopVersion
         }
-        val recovery = if (allowDirect || autoReconnect || (showDetails && canNotify)) ReconnectService.state else Recovery.OFF
+        val recovery = if (!vpnMode && (allowDirect || autoReconnect || (showDetails && canNotify))) ReconnectService.state else Recovery.OFF
         val interrupted = recovery == Recovery.FAILED || recovery == Recovery.WAITING || recovery == Recovery.RETRYING
         var needsRefresh by remember { mutableStateOf(false) }
         LaunchedEffect(recovery) {
@@ -831,7 +899,7 @@ class StudioActivity : ComponentActivity() {
         val tint = when {
             recovery == Recovery.FAILED -> Coral
             interrupted -> Amber
-            sample != null || (connected && recovery == Recovery.ONLINE) -> Blue
+            sample != null || (vpnMode && PhoneVpnService.phase == "on") || (connected && recovery == Recovery.ONLINE) -> Blue
             connected -> Amber
             else -> Secondary
         }
@@ -846,10 +914,13 @@ class StudioActivity : ComponentActivity() {
                         Blue.copy(alpha = if (connected) .09f else .035f), Color.Transparent)))
                         .padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.device_proxy), color = White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, modifier = Modifier.weight(1f))
+                            Text(if (vpnMode) "VPN" else stringResource(R.string.device_proxy), color = White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, modifier = Modifier.weight(1f))
                             Surface(color = tint.copy(alpha = .11f), shape = RoundedCornerShape(30.dp),
                                 modifier = Modifier.widthIn(max = 158.dp)) {
                                 Text(stringResource(when {
+                                    vpnMode && PhoneVpnService.phase == "starting" -> R.string.rc_connecting
+                                    vpnMode && PhoneVpnService.phase == "stopping" -> R.string.vpn_stopping
+                                    vpnMode && connected -> R.string.vpn_running
                                     recovery == Recovery.CONNECTING -> recovery.label
                                     connected && recovery != Recovery.OFF && recovery != Recovery.UNAVAILABLE -> recovery.label
                                     sample != null -> R.string.exit_active
@@ -895,9 +966,10 @@ class StudioActivity : ComponentActivity() {
                             .clickable(enabled = installed && !busy) {
                                 when {
                                     connected -> ask(getString(R.string.confirm_stop)) {
-                                        if (connected) operate("stop") { refresh() }
+                                        if (vpnMode) PhoneVpnService.disconnect(this@StudioActivity)
+                                        else if (connected) operate("stop") { refresh() }
                                     }
-                                    selected != null -> ask(getString(R.string.dashboard_use, selected.name)) {
+                                    selected != null -> ask(getString(if (vpnMode) R.string.vpn_confirm else R.string.dashboard_use, selected.name)) {
                                         if (!connected && selected.id == chosenId) actionProfile("connect", selected)
                                     }
                                     entries.isEmpty() -> { editing = null; form = true }
@@ -913,6 +985,10 @@ class StudioActivity : ComponentActivity() {
                         }
                         Spacer(Modifier.height(12.dp))
                         when {
+                            vpnMode && connected -> Text(entries.firstOrNull { it.id == PhoneVpnService.profile }?.name
+                                ?: stringResource(R.string.vpn_running), fontWeight = FontWeight.SemiBold, color = White)
+                            vpnMode && PhoneVpnService.phase == "failed" -> Text(stringResource(R.string.vpn_failed),
+                                color = Coral, fontSize = 13.sp, textAlign = TextAlign.Center)
                             interrupted && connected -> Text(stringResource(if (allowDirect) R.string.ks_enabled else R.string.rc_no_direct),
                                 color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
                             sample != null -> {
@@ -1079,7 +1155,7 @@ class StudioActivity : ComponentActivity() {
                         Spacer(Modifier.height(4.dp))
                         if (item.transport != "both") Text(modeLabel(item.transport), color = Secondary, fontSize = 12.sp)
                         when {
-                            live != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            live != null || (vpnMode && PhoneVpnService.profile == item.id && PhoneVpnService.phase == "on") -> Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.CheckCircle, null, Modifier.size(15.dp), tint = Blue)
                                 Spacer(Modifier.width(5.dp))
                                 Text(stringResource(R.string.exit_active), color = Blue, fontSize = 12.sp)
@@ -1096,6 +1172,7 @@ class StudioActivity : ComponentActivity() {
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.profile_edit)) },
+                                enabled = !busy && (!vpnMode || item.id != PhoneVpnService.profile),
                                 leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                                 onClick = { menu = false; editing = item; form = true })
                             DropdownMenuItem(text = { Text(stringResource(R.string.link_copy)) },
@@ -1134,79 +1211,104 @@ class StudioActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp).padding(top = 6.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            ActionCard(stringResource(R.string.nav_routing), stringResource(R.string.dashboard_routing), Icons.Rounded.Apps) {
-                if (!busy) startActivity(Intent(this@StudioActivity, RoutingActivity::class.java))
-            }
-            ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
-                ask(getString(R.string.setup_confirm)) { beginSetup() }
-            }
-            if (hotspotState in listOf("on","changed","repair")) {
-                Row(Modifier.fillMaxWidth().background(Amber.copy(alpha = .08f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Info, null, Modifier.size(19.dp), tint = Amber)
-                    Spacer(Modifier.width(10.dp))
-                    Text(stringResource(R.string.hs_stop_first), color = Amber, fontSize = 13.sp, lineHeight = 19.sp)
-                }
-            }
-            Text(stringResource(R.string.settings_network), color = Blue, fontWeight = FontWeight.SemiBold)
-            NetworkOptionsCard()
-            LanBypassCard()
-            RoutingOptionsCard()
-            Text("DNS", color = Blue, fontWeight = FontWeight.SemiBold)
-            DnsProviderCard()
-            DnsPolicyCard()
-            Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
             Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(stringResource(R.string.ks_title), color = White, fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(if (allowDirect) R.string.ks_enabled else R.string.ks_default),
-                            color = if (allowDirect) Coral else Secondary, fontSize = 13.sp, lineHeight = 19.sp)
-                    }
-                    val label = stringResource(R.string.ks_title)
-                    Switch(checked = !allowDirect, enabled = !busy, onCheckedChange = { protect ->
-                            if (protect) {
-                                allowDirect = false
-                                ReconnectService.setDirectAllowed(this@StudioActivity, false, connected)
-                            } else ask(getString(R.string.ks_warn)) {
-                                allowDirect = true
-                                ReconnectService.setDirectAllowed(this@StudioActivity, true, connected)
+                Column(Modifier.padding(16.dp)) {
+                    Text(stringResource(R.string.mode_title), color = White, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Midnight)
+                        .padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("vpn", "root").forEach { mode ->
+                            val picked = (mode == "vpn") == vpnMode
+                            val label = stringResource(if (mode == "vpn") R.string.mode_vpn else R.string.mode_inject)
+                            Box(Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
+                                .background(if (picked) Blue else Color.Transparent)
+                                .then(Modifier.clickable(enabled = !busy) { changeMode(mode) })
+                                .heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center) {
+                                Text(label, color = if (picked) MaterialTheme.colorScheme.onPrimary else Secondary,
+                                    textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             }
-                    }, modifier = Modifier.semantics { contentDescription = label })
-                }
-            }
-            Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(stringResource(R.string.rc_title), fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(R.string.rc_desc), color = Secondary, fontSize = 13.sp, lineHeight = 19.sp)
-                        if (autoReconnect && ReconnectService.state != Recovery.OFF) {
-                            Text(stringResource(ReconnectService.state.label), color = if (ReconnectService.state == Recovery.ONLINE) Blue else Secondary, fontSize = 13.sp)
                         }
                     }
-                    val label = stringResource(R.string.rc_title)
-                    Switch(checked = autoReconnect, enabled = !busy, onCheckedChange = { configureRecovery(it) },
-                        modifier = Modifier.semantics { contentDescription = label })
+                    Text(stringResource(if (vpnMode) R.string.mode_vpn_hint else R.string.mode_root_hint),
+                        color = Secondary, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 10.dp))
                 }
             }
-            Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    val title = stringResource(R.string.notice_title)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!vpnMode) {
+                ActionCard(stringResource(R.string.nav_routing), stringResource(R.string.dashboard_routing), Icons.Rounded.Apps) {
+                    if (!busy) startActivity(Intent(this@StudioActivity, RoutingActivity::class.java))
+                }
+                ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
+                    ask(getString(R.string.setup_confirm)) { beginSetup() }
+                }
+                if (hotspotState in listOf("on","changed","repair")) {
+                    Row(Modifier.fillMaxWidth().background(Amber.copy(alpha = .08f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Info, null, Modifier.size(19.dp), tint = Amber)
+                        Spacer(Modifier.width(10.dp))
+                        Text(stringResource(R.string.hs_stop_first), color = Amber, fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                }
+                Text(stringResource(R.string.settings_network), color = Blue, fontWeight = FontWeight.SemiBold)
+                NetworkOptionsCard()
+                LanBypassCard()
+                RoutingOptionsCard()
+                Text("DNS", color = Blue, fontWeight = FontWeight.SemiBold)
+                DnsProviderCard()
+                DnsPolicyCard()
+                Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
+                Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(title, fontWeight = FontWeight.SemiBold)
-                            Text(stringResource(R.string.notice_desc), color = Secondary, fontSize = 13.sp, lineHeight = 19.sp)
+                            Text(stringResource(R.string.ks_title), color = White, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(if (allowDirect) R.string.ks_enabled else R.string.ks_default),
+                                color = if (allowDirect) Coral else Secondary, fontSize = 13.sp, lineHeight = 19.sp)
                         }
-                        Switch(checked = showDetails, enabled = !busy, onCheckedChange = { configureNotice(it) },
-                            modifier = Modifier.semantics { contentDescription = title })
+                        val label = stringResource(R.string.ks_title)
+                        Switch(checked = !allowDirect, enabled = !busy, onCheckedChange = { protect ->
+                                if (protect) {
+                                    allowDirect = false
+                                    ReconnectService.setDirectAllowed(this@StudioActivity, false, connected)
+                                } else ask(getString(R.string.ks_warn)) {
+                                    allowDirect = true
+                                    ReconnectService.setDirectAllowed(this@StudioActivity, true, connected)
+                                }
+                        }, modifier = Modifier.semantics { contentDescription = label })
                     }
-                    if (showDetails && !canNotify) {
-                        TextButton(onClick = {
-                            startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
-                        }) { Text(stringResource(R.string.notice_permission)) }
-                    } else if (!showDetails && autoReconnect) {
-                        Text(stringResource(R.string.notice_minimal), color = Secondary, fontSize = 12.sp)
+                }
+                Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(stringResource(R.string.rc_title), fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.rc_desc), color = Secondary, fontSize = 13.sp, lineHeight = 19.sp)
+                            if (autoReconnect && ReconnectService.state != Recovery.OFF) {
+                                Text(stringResource(ReconnectService.state.label), color = if (ReconnectService.state == Recovery.ONLINE) Blue else Secondary, fontSize = 13.sp)
+                            }
+                        }
+                        val label = stringResource(R.string.rc_title)
+                        Switch(checked = autoReconnect, enabled = !busy, onCheckedChange = { configureRecovery(it) },
+                            modifier = Modifier.semantics { contentDescription = label })
+                    }
+                }
+                Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        val title = stringResource(R.string.notice_title)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(title, fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.notice_desc), color = Secondary, fontSize = 13.sp, lineHeight = 19.sp)
+                            }
+                            Switch(checked = showDetails, enabled = !busy, onCheckedChange = { configureNotice(it) },
+                                modifier = Modifier.semantics { contentDescription = title })
+                        }
+                        if (showDetails && !canNotify) {
+                            TextButton(onClick = {
+                                startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                            }) { Text(stringResource(R.string.notice_permission)) }
+                        } else if (!showDetails && autoReconnect) {
+                            Text(stringResource(R.string.notice_minimal), color = Secondary, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -1239,20 +1341,22 @@ class StudioActivity : ComponentActivity() {
                     }
                 }
             }
-            Text(stringResource(R.string.group_web), color = Blue, fontWeight = FontWeight.SemiBold)
-            ActionCard(stringResource(R.string.web_open), "http://127.0.0.1:8787/", Icons.Rounded.Language) { openWebPanel() }
-            TextButton(onClick = { revealWebUrl() }, enabled = installed && !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Icon(Icons.Rounded.Link, null, Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.web_reveal))
-            }
-            Text(stringResource(R.string.group_support), color = Blue, fontWeight = FontWeight.SemiBold)
-            ActionCard(stringResource(R.string.audit_card), stringResource(R.string.audit_desc), Icons.Rounded.HealthAndSafety) {
-                if (!busy) startActivity(Intent(this@StudioActivity, NetworkAuditActivity::class.java))
-            }
-            ActionCard(stringResource(R.string.diagnostics), stringResource(R.string.diagnostics_desc), Icons.Rounded.Speed) {
-                if (report.isNotEmpty()) dialog = report.take(4000)
-                else operate("check") { dialog = report.take(4000) }
+            if (!vpnMode) {
+                Text(stringResource(R.string.group_web), color = Blue, fontWeight = FontWeight.SemiBold)
+                ActionCard(stringResource(R.string.web_open), "http://127.0.0.1:8787/", Icons.Rounded.Language) { openWebPanel() }
+                TextButton(onClick = { revealWebUrl() }, enabled = installed && !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Icon(Icons.Rounded.Link, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.web_reveal))
+                }
+                Text(stringResource(R.string.group_support), color = Blue, fontWeight = FontWeight.SemiBold)
+                ActionCard(stringResource(R.string.audit_card), stringResource(R.string.audit_desc), Icons.Rounded.HealthAndSafety) {
+                    if (!busy) startActivity(Intent(this@StudioActivity, NetworkAuditActivity::class.java))
+                }
+                ActionCard(stringResource(R.string.diagnostics), stringResource(R.string.diagnostics_desc), Icons.Rounded.Speed) {
+                    if (report.isNotEmpty()) dialog = report.take(4000)
+                    else operate("check") { dialog = report.take(4000) }
+                }
             }
             Text(stringResource(R.string.dashboard_title) + "  ·  " + BuildConfig.VERSION_NAME,
                 Modifier.fillMaxWidth().padding(vertical = 8.dp), textAlign = TextAlign.Center, color = Secondary, fontSize = 12.sp)
@@ -1618,7 +1722,7 @@ class StudioActivity : ComponentActivity() {
         if (busy) return
         ask(getString(R.string.link_warning)) {
             busy = true
-            core.profile("export-link", item.id) { result ->
+            profile("export-link", item.id) { result ->
                 busy = false
                 if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@profile
                 val link = if (result.ok) ProfileLink.fromBridge(result.output) else null
@@ -1772,16 +1876,18 @@ class StudioActivity : ComponentActivity() {
                     }, modifier = Modifier.fillMaxWidth())
                 if (entry != null && !keepAuth) Text(stringResource(R.string.replace_credentials), fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(top = 9.dp))
                 Spacer(Modifier.height(16.dp))
-                Text(stringResource(R.string.transport_title), color = White)
-                listOf("both", "tcp", "udp", "uot").forEach { mode ->
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { transport = mode },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = transport == mode, onClick = { transport = mode }, enabled = !busy)
-                        Text(modeLabel(mode), color = White)
+                if (!vpnMode) {
+                    Text(stringResource(R.string.transport_title), color = White)
+                    listOf("both", "tcp", "udp", "uot").forEach { mode ->
+                        Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { transport = mode },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = transport == mode, onClick = { transport = mode }, enabled = !busy)
+                            Text(modeLabel(mode), color = White)
+                        }
                     }
-                }
-                Text(stringResource(R.string.transport_hint), color = Secondary, fontSize = 12.sp)
-                if (transport == "uot") Text(stringResource(R.string.transport_uot), color = Coral, fontSize = 12.sp)
+                    Text(stringResource(R.string.transport_hint), color = Secondary, fontSize = 12.sp)
+                    if (transport == "uot") Text(stringResource(R.string.transport_uot), color = Coral, fontSize = 12.sp)
+                } else Text(stringResource(R.string.vpn_transport), fontSize = 13.sp, color = Secondary)
                 Spacer(Modifier.height(21.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {

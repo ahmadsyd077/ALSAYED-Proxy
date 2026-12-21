@@ -310,4 +310,17 @@
     <string name="hs_notice_title">Hotspot routing</string>
     <string name="hs_notice_count">Devices · %1$d</string>
     <string name="hs_notice_blocked">VPN route blocked</string>
+    <string name="mode_title">Connection mode</string>
+    <string name="mode_vpn">VPN</string>
+    <string name="mode_inject">Proxy injection</string>
+    <string name="mode_vpn_hint">No root required. Uses a separate list of SOCKS5 profiles. Copy a profile link in injection mode and paste it here to reuse it. Hotspot routing and advanced settings require injection mode.</string>
+    <string name="mode_root_hint">Uses root and the existing proxy engine. Switch to VPN for a separate connection without root.</string>
+    <string name="mode_disconnect">Disconnect the phone and stop hotspot routing before switching modes.</string>
+    <string name="vpn_denied">VPN permission was not granted. Tap Connect to try again.</string>
+    <string name="vpn_profile_failed">Could not read or save this VPN profile. Check the SOCKS5 link and credentials.</string>
+    <string name="vpn_running">VPN active</string>
+    <string name="vpn_stopping">Stopping…</string>
+    <string name="vpn_failed">VPN stopped. Check the profile and VPN permission, then reconnect.</string>
+    <string name="vpn_confirm">Route phone traffic through %1$s? This can replace another active VPN. The proxy must support UDP for DNS.</string>
+    <string name="vpn_transport">SOCKS5 · TCP + UDP · IPv4\nDNS uses 8.8.8.8 through the tunnel.</string>
 </resources>
