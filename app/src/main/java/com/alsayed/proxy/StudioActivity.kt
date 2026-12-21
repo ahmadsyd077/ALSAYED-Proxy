@@ -146,16 +146,16 @@ class StudioActivity : ComponentActivity() {
     private var hotspotDenied by mutableStateOf(false)
     private var routingRevision by mutableIntStateOf(0)
     private val legalPrefs by lazy { getSharedPreferences("legal-choices", MODE_PRIVATE) }
-    private var consent by mutableStateOf(ConsentState(0, 0, false, 0))
+    private var termsState by mutableStateOf(ConsentState(0, 0, false, 0))
 
     private fun saveConsent(checked: Boolean, share: Boolean) {
-        val first = !consent.accepted()
-        val next = consent.save(checked, share, System.currentTimeMillis())
+        val first = !termsState.accepted()
+        val next = termsState.save(checked, share, System.currentTimeMillis())
         legalPrefs.edit().putInt("version", ConsentState.VERSION)
             .putLong("accepted-at", next.acceptedAt)
             .putBoolean("share-selected", next.sharing)
             .putLong("sharing-changed-at", next.sharingChangedAt).apply()
-        consent = next
+        termsState = next
         if (first && resumed) resumeDashboard()
     }
 
@@ -328,7 +328,7 @@ class StudioActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        consent = ConsentState(legalPrefs.getInt("version", 0), legalPrefs.getLong("accepted-at", 0),
+        termsState = ConsentState(legalPrefs.getInt("version", 0), legalPrefs.getLong("accepted-at", 0),
             legalPrefs.getBoolean("share-selected", false), legalPrefs.getLong("sharing-changed-at", 0))
         tab = savedInstanceState?.getInt("page")?.coerceIn(0, 2)
             ?: if (intent.action == HotspotNoticeService.OPEN) 1 else 0
@@ -380,7 +380,7 @@ class StudioActivity : ComponentActivity() {
                 }
             }
             MaterialTheme(colorScheme = palette) {
-                if (consent.accepted()) AppContent()
+                if (termsState.accepted()) AppContent()
                 else TermsWelcome(onAccept = ::saveConsent, onExit = { finish() })
             }
         }
@@ -482,7 +482,7 @@ class StudioActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (!consent.accepted()) {
+        if (!termsState.accepted()) {
             tab = if (intent.action == HotspotNoticeService.OPEN) 1 else 0
             return
         }
@@ -500,7 +500,7 @@ class StudioActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        if (consent.accepted()) resumeDashboard()
+        if (termsState.accepted()) resumeDashboard()
     }
 
     private fun resumeDashboard() {
@@ -1491,7 +1491,7 @@ class StudioActivity : ComponentActivity() {
     private fun SettingsScreen() {
         var reviewTerms by rememberSaveable { mutableStateOf(false) }
         if (reviewTerms) {
-            TermsDocument(consent.sharing, close = { reviewTerms = false }) { share ->
+            TermsDocument(termsState.sharing, close = { reviewTerms = false }) { share ->
                 saveConsent(true, share)
                 reviewTerms = false
             }
