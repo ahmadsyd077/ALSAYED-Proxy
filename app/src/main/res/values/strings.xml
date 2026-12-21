@@ -201,4 +201,7 @@
     <string name="ks_enabled">Direct fallback enabled after 3 failed checks. Disabled while sharing the proxy with hotspot devices.</string>
     <string name="ks_warn">Disabling protection allows a direct connection after three failed checks on a validated network. A blocked test site may trigger this. Your real IP and DNS may be exposed. This stops the proxy until you reconnect manually. Continue?</string>
     <string name="ks_switched">Proxy stopped after repeated failures. Direct access is now allowed.</string>
+    <string name="settings_network">Network and routing</string>
+    <string name="settings_enable">Enabled</string>
+    <string name="settings_failed">Could not read settings. Check root access and the core version.</string>
 </resources>

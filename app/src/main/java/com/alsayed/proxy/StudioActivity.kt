@@ -64,6 +64,9 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
@@ -279,7 +282,11 @@ class StudioActivity : ComponentActivity() {
             return
         }
         tab = next
-        if (next == 0) enterHome() else leaveHome()
+        if (next == 0) enterHome() else {
+            leaveHome()
+            // Leaving Home invalidates its pending status check.
+            refresh()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -851,9 +858,11 @@ class StudioActivity : ComponentActivity() {
             ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
                 ask(getString(R.string.setup_confirm)) { beginSetup() }
             }
-            RoutingOptionsCard()
+            Text(stringResource(R.string.settings_network), color = Blue, fontWeight = FontWeight.SemiBold)
             NetworkOptionsCard()
             LanBypassCard()
+            RoutingOptionsCard()
+            Text("DNS", color = Blue, fontWeight = FontWeight.SemiBold)
             DnsProviderCard()
             DnsPolicyCard()
             Text(stringResource(R.string.rc_group), color = Blue, fontWeight = FontWeight.SemiBold)
@@ -979,8 +988,54 @@ class StudioActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun SettingsPanel(
+        title: Int, command: String, value: String, reset: () -> Unit,
+        read: (CoreReply) -> Unit, content: @Composable () -> Unit
+    ) {
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        var attempt by remember { mutableIntStateOf(0) }
+        // Keep drafts in the caller when folded. Ignore late results after setup or navigation.
+        LaunchedEffect(expanded, installed, setupRunning, busy, attempt) {
+            if (!installed || setupRunning) reset()
+            else if (expanded && !busy && value.isEmpty()) {
+                val reply = suspendCancellableCoroutine<CoreReply> { continuation ->
+                    core.execute(command) { continuation.resume(it) }
+                }
+                read(reply)
+            }
+        }
+        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(title), Modifier.weight(1f), color = White, fontWeight = FontWeight.Bold)
+                    Text(if (expanded) "▴" else "▾", color = Blue)
+                }
+                if (expanded) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when {
+                            setupRunning -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                            !installed || value == "unknown" -> {
+                                Text(stringResource(if (installed) R.string.settings_failed else R.string.net_update),
+                                    color = Secondary, fontSize = 13.sp)
+                                TextButton(enabled = !busy, onClick = {
+                                    reset()
+                                    attempt++
+                                    if (!installed) refresh()
+                                }) { Text(stringResource(R.string.retry)) }
+                            }
+                            value.isEmpty() -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                            else -> content()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
     private fun RoutingOptionsCard() {
-        var expanded by remember { mutableStateOf(false) }
         val tool = "sh /data/adb/alsayed-proxy/tool.sh"
         val marks = listOf("0x01000000", "0x02000000", "0x04000000", "0x08000000",
             "0x10000000", "0x20000000", "0x40000000").associateWith { it }
@@ -988,73 +1043,54 @@ class StudioActivity : ComponentActivity() {
         var port by remember { mutableStateOf("") }
         var table by remember { mutableStateOf("") }
         var mark by remember { mutableStateOf("0x01000000") }
-        LaunchedEffect(expanded, installed, setupRunning, busy) {
-            if (!installed || setupRunning) saved = ""
-            if (expanded && installed && !busy && !setupRunning && saved.isEmpty()) {
-                core.execute("$tool routing-read") { reply ->
-                    val result = reply.output.lines().singleOrNull { it.startsWith("ROUTING=") }
-                        ?.substringAfter('=') ?: ""
-                    val parts = result.split(' ')
-                    if (reply.ok && parts.size == 3 && parts[2] in marks) {
-                        port = parts[0]
-                        table = parts[1]
-                        mark = parts[2]
-                        saved = result
-                    } else saved = "unknown"
-                }
-            }
-        }
-        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().clickable { expanded = !expanded },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.ro_title), Modifier.weight(1f), color = White, fontWeight = FontWeight.Bold)
-                    Text(if (expanded) "▴" else "▾", color = Blue)
-                }
-                if (expanded) {
-                    if (saved == "unknown" || !installed) Text(stringResource(R.string.net_update))
-                    else if (saved.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else {
-                        val enabled = !busy && !connected
-                        val next = "$port $table $mark"
-                        Text(stringResource(R.string.ro_help), color = Secondary, fontSize = 13.sp)
-                        OutlinedTextField(port, { if (it.length <= 5 && it.all { c -> c in '0'..'9' }) port = it },
-                            modifier = Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            label = { Text("TPROXY · 1024–65535") })
-                        OutlinedTextField(table, { if (it.length <= 4 && it.all { c -> c in '0'..'9' }) table = it },
-                            modifier = Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            label = { Text(stringResource(R.string.ro_table)) })
-                        Text("Firewall Mark", color = Secondary)
-                        SettingsChoice(marks, mark, enabled) { mark = it }
-                        TextButton(enabled = enabled, onClick = {
-                            port = "1536"
-                            table = "2024"
-                            mark = "0x01000000"
-                        }) { Text(stringResource(R.string.ro_reset)) }
-                        Button(enabled = enabled && next != saved, modifier = Modifier.fillMaxWidth(), onClick = {
-                            if ((port.toIntOrNull() ?: 0) !in 1024..65535 || port.startsWith("0") ||
-                                port == "8787" || (table.toIntOrNull() ?: 0) !in 1000..9999) {
-                                dialog = getString(R.string.ro_invalid)
-                            } else {
-                                busy = true
-                                core.execute("$tool routing-save", stdin = next + "\n") { reply ->
-                                    busy = false
-                                    if (reply.ok) saved = next
-                                    dialog = getString(when {
-                                        reply.ok -> R.string.ro_done
-                                        "PORT_BUSY" in reply.output -> R.string.ro_port_busy
-                                        "TABLE_BUSY" in reply.output -> R.string.ro_table_busy
-                                        "MARK_BUSY" in reply.output -> R.string.ro_mark_busy
-                                        else -> R.string.net_failed
-                                    })
-                                }
-                            }
-                        }) { Text(stringResource(R.string.ro_save)) }
+        SettingsPanel(R.string.ro_title, "$tool routing-read", saved, { saved = "" }, { reply ->
+            val result = reply.output.lines().singleOrNull { it.startsWith("ROUTING=") }
+                ?.substringAfter('=') ?: ""
+            val parts = result.split(' ')
+            if (reply.ok && parts.size == 3 && parts[2] in marks) {
+                port = parts[0]
+                table = parts[1]
+                mark = parts[2]
+                saved = result
+            } else saved = "unknown"
+        }) {
+            val enabled = !busy && !connected
+            val next = "$port $table $mark"
+            Text(stringResource(R.string.ro_help), color = Secondary, fontSize = 13.sp)
+            OutlinedTextField(port, { if (it.length <= 5 && it.all { c -> c in '0'..'9' }) port = it },
+                modifier = Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                label = { Text("TPROXY · 1024–65535") })
+            OutlinedTextField(table, { if (it.length <= 4 && it.all { c -> c in '0'..'9' }) table = it },
+                modifier = Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                label = { Text(stringResource(R.string.ro_table)) })
+            Text("Firewall Mark", color = Secondary)
+            SettingsChoice(marks, mark, enabled) { mark = it }
+            TextButton(enabled = enabled, onClick = {
+                port = "1536"
+                table = "2024"
+                mark = "0x01000000"
+            }) { Text(stringResource(R.string.ro_reset)) }
+            Button(enabled = enabled && next != saved, modifier = Modifier.fillMaxWidth(), onClick = {
+                if ((port.toIntOrNull() ?: 0) !in 1024..65535 || port.startsWith("0") ||
+                    port == "8787" || (table.toIntOrNull() ?: 0) !in 1000..9999) {
+                    dialog = getString(R.string.ro_invalid)
+                } else {
+                    busy = true
+                    core.execute("$tool routing-save", stdin = next + "\n") { reply ->
+                        busy = false
+                        if (reply.ok) saved = next
+                        dialog = getString(when {
+                            reply.ok -> R.string.ro_done
+                            "PORT_BUSY" in reply.output -> R.string.ro_port_busy
+                            "TABLE_BUSY" in reply.output -> R.string.ro_table_busy
+                            "MARK_BUSY" in reply.output -> R.string.ro_mark_busy
+                            else -> R.string.net_failed
+                        })
                     }
                 }
-            }
+            }) { Text(stringResource(R.string.ro_save)) }
         }
     }
 
@@ -1062,42 +1098,29 @@ class StudioActivity : ComponentActivity() {
     private fun NetworkOptionsCard() {
         val tool = "sh /data/adb/alsayed-proxy/tool.sh"
         var flags by remember { mutableStateOf("") }
-        LaunchedEffect(installed, setupRunning, busy) {
-            if (!installed || setupRunning) flags = ""
-            if (installed && !setupRunning && !busy && flags.isEmpty()) {
-                core.execute("$tool options-read") { reply ->
-                    val result = reply.output.lines().singleOrNull { it.matches(Regex("OPTIONS=[01]{3}")) }
-                    flags = if (reply.ok && result != null) result.substringAfter('=') else "unknown"
+        val titles = listOf(R.string.net_quic, R.string.net_sniff, R.string.net_fast)
+        SettingsPanel(R.string.net_options, "$tool options-read", flags, { flags = "" }, { reply ->
+            val result = reply.output.lines().singleOrNull { it.matches(Regex("OPTIONS=[01]{3}")) }
+            flags = if (reply.ok && result != null) result.substringAfter('=') else "unknown"
+        }) {
+            titles.forEachIndexed { index, title ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(title), Modifier.weight(1f), color = White)
+                    Switch(checked = flags[index] == '1', enabled = !busy && !connected,
+                        onCheckedChange = { checked ->
+                            val next = flags.replaceRange(index, index + 1, if (checked) "1" else "0")
+                            busy = true
+                            core.execute("$tool options-save $next") { reply ->
+                                busy = false
+                                if (reply.ok) flags = next else dialog = getString(R.string.net_failed)
+                            }
+                        })
                 }
             }
-        }
-        val titles = listOf(R.string.net_quic, R.string.net_sniff, R.string.net_fast)
-        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(stringResource(R.string.net_options), color = White, fontWeight = FontWeight.Bold)
-                if (flags.length == 3) {
-                    titles.forEachIndexed { index, title ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(title), Modifier.weight(1f), color = White)
-                            Switch(checked = flags[index] == '1', enabled = !busy && !connected,
-                                onCheckedChange = { checked ->
-                                    val next = flags.replaceRange(index, index + 1, if (checked) "1" else "0")
-                                    busy = true
-                                    core.execute("$tool options-save $next") { reply ->
-                                        busy = false
-                                        if (reply.ok) flags = next else dialog = getString(R.string.net_failed)
-                                    }
-                                })
-                        }
-                    }
-                    Text(stringResource(R.string.net_hint), color = Secondary, fontSize = 13.sp)
-                    if (flags[1] == '0') Text(stringResource(if (flags[0] == '1')
-                        R.string.net_quic_only else R.string.net_port), color = Secondary, fontSize = 13.sp)
-                    if (flags[2] == '1') Text(stringResource(R.string.net_fast_hint), color = Secondary, fontSize = 13.sp)
-                } else if (flags == "unknown" || !installed) {
-                    Text(stringResource(R.string.net_update), color = Secondary, fontSize = 13.sp)
-                } else LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
+            Text(stringResource(R.string.net_hint), color = Secondary, fontSize = 13.sp)
+            if (flags[1] == '0') Text(stringResource(if (flags[0] == '1')
+                R.string.net_quic_only else R.string.net_port), color = Secondary, fontSize = 13.sp)
+            if (flags[2] == '1') Text(stringResource(R.string.net_fast_hint), color = Secondary, fontSize = 13.sp)
         }
     }
 
@@ -1105,38 +1128,29 @@ class StudioActivity : ComponentActivity() {
     private fun LanBypassCard() {
         var mode by remember { mutableStateOf("") }
         val tool = "sh /data/adb/alsayed-proxy/tool.sh"
-        LaunchedEffect(installed, setupRunning, busy) {
-            if (setupRunning || !installed) mode = ""
-            if (installed && !setupRunning && !busy && mode.isEmpty()) {
-                core.execute("$tool lan-read") { reply ->
-                    mode = if (reply.ok) reply.output.lines().singleOrNull {
-                        it == "LAN=on" || it == "LAN=off"
-                    }?.substringAfter('=') ?: "unknown" else "unknown"
-                }
-            }
-        }
         val supported = mode == "on" || mode == "off"
-        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.lan_title), Modifier.weight(1f), color = White,
-                        fontWeight = FontWeight.Bold)
-                    Switch(checked = mode == "on", enabled = supported && !connected && !busy,
-                        onCheckedChange = { checked ->
-                            val next = if (checked) "on" else "off"
-                            busy = true
-                            core.execute("$tool lan-save $next") { reply ->
-                                busy = false
-                                if (reply.ok) mode = next else dialog = getString(R.string.lan_failed)
-                            }
-                        })
-                }
-                Text(stringResource(when {
-                    !installed || mode == "unknown" -> R.string.lan_update
-                    connected -> R.string.lan_connected
-                    else -> R.string.lan_hint
-                }), color = Secondary, fontSize = 13.sp)
+        SettingsPanel(R.string.lan_title, "$tool lan-read", mode, { mode = "" }, { reply ->
+            mode = if (reply.ok) reply.output.lines().singleOrNull {
+                it == "LAN=on" || it == "LAN=off"
+            }?.substringAfter('=') ?: "unknown" else "unknown"
+        }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.settings_enable), Modifier.weight(1f), color = White,
+                    fontWeight = FontWeight.Bold)
+                Switch(checked = mode == "on", enabled = supported && !connected && !busy,
+                    onCheckedChange = { checked ->
+                        val next = if (checked) "on" else "off"
+                        busy = true
+                        core.execute("$tool lan-save $next") { reply ->
+                            busy = false
+                            if (reply.ok) mode = next else dialog = getString(R.string.lan_failed)
+                        }
+                    })
             }
+            Text(stringResource(when {
+                connected -> R.string.lan_connected
+                else -> R.string.lan_hint
+            }), color = Secondary, fontSize = 13.sp)
         }
     }
 
@@ -1149,77 +1163,65 @@ class StudioActivity : ComponentActivity() {
         var fake by remember { mutableStateOf(false) }
         var saved by remember { mutableStateOf("") }
         val rules = remember { mutableStateListOf<Pair<String, String>>() }
-        LaunchedEffect(installed, setupRunning, busy) {
-            if (setupRunning) saved = ""
-            if (installed && !setupRunning && !busy && saved.isEmpty()) {
-                core.execute("$tool dns-policy-read") { reply ->
-                    val lines = reply.output.lines().dropWhile { it != "DNS_POLICY" }.drop(1)
-                    val data = lines.takeWhile { it != "END_POLICY" }
-                    val rows = data.drop(1).map { it.substringBefore('|') to it.substringAfter('|') }
-                    if (reply.ok && "END_POLICY" in lines && data.firstOrNull() in listOf("0|0","0|1","1|0","1|1")
-                        && rows.size <= 32 && rows.all { it.first in actions }) {
-                        cache = data.first().startsWith("1")
-                        fake = data.first().endsWith("1")
-                        rules.clear()
-                        rules.addAll(rows)
-                        saved = data.joinToString("\n")
-                    } else saved = "unknown"
-                }
-            }
-        }
         val enabled = !busy && !connected && installed
-        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.dp_title), color = White, fontWeight = FontWeight.Bold)
-                if (saved == "unknown" || !installed) Text(stringResource(R.string.doh_update), color = Secondary)
-                else if (saved.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.dp_cache), Modifier.weight(1f), color = White)
-                        Switch(checked = cache, onCheckedChange = { cache = it }, enabled = enabled)
+        SettingsPanel(R.string.dp_title, "$tool dns-policy-read", saved, { saved = "" }, { reply ->
+            val lines = reply.output.lines().dropWhile { it != "DNS_POLICY" }.drop(1)
+            val data = lines.takeWhile { it != "END_POLICY" }
+            val rows = data.drop(1).map { it.substringBefore('|') to it.substringAfter('|') }
+            if (reply.ok && "END_POLICY" in lines && data.firstOrNull() in listOf("0|0","0|1","1|0","1|1")
+                && rows.size <= 32 && rows.all { it.first in actions }) {
+                cache = data.first().startsWith("1")
+                fake = data.first().endsWith("1")
+                rules.clear()
+                rules.addAll(rows)
+                saved = data.joinToString("\n")
+            } else saved = "unknown"
+        }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.dp_cache), Modifier.weight(1f), color = White)
+                Switch(checked = cache, onCheckedChange = { cache = it }, enabled = enabled)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("FakeIP · IPv4", Modifier.weight(1f), color = White)
+                Switch(checked = fake, onCheckedChange = { fake = it }, enabled = enabled)
+            }
+            if (fake) Text(stringResource(R.string.dp_warning), color = Coral, fontSize = 13.sp)
+            Text(stringResource(R.string.dp_hint), color = Secondary, fontSize = 13.sp)
+            rules.forEachIndexed { index, row ->
+                OutlinedTextField(row.second, { rules[index] = row.first to it },
+                    label = { Text("example.org") }, singleLine = true,
+                    enabled = enabled, modifier = Modifier.fillMaxWidth())
+                SettingsChoice(actions, row.first, enabled) { rules[index] = it to row.second }
+                Row {
+                    TextButton(enabled = enabled && index > 0, onClick = {
+                        val moved = rules.removeAt(index)
+                        rules.add(index - 1, moved)
+                    }) { Text(stringResource(R.string.dp_up)) }
+                    TextButton(enabled = enabled, onClick = { rules.removeAt(index) }) {
+                        Text(stringResource(R.string.profile_delete), color = Coral)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("FakeIP · IPv4", Modifier.weight(1f), color = White)
-                        Switch(checked = fake, onCheckedChange = { fake = it }, enabled = enabled)
-                    }
-                    if (fake) Text(stringResource(R.string.dp_warning), color = Coral, fontSize = 13.sp)
-                    Text(stringResource(R.string.dp_hint), color = Secondary, fontSize = 13.sp)
-                    rules.forEachIndexed { index, row ->
-                        OutlinedTextField(row.second, { rules[index] = row.first to it },
-                            label = { Text("example.org") }, singleLine = true,
-                            enabled = enabled, modifier = Modifier.fillMaxWidth())
-                        SettingsChoice(actions, row.first, enabled) { rules[index] = it to row.second }
-                        Row {
-                            TextButton(enabled = enabled && index > 0, onClick = {
-                                val moved = rules.removeAt(index)
-                                rules.add(index - 1, moved)
-                            }) { Text(stringResource(R.string.dp_up)) }
-                            TextButton(enabled = enabled, onClick = { rules.removeAt(index) }) {
-                                Text(stringResource(R.string.profile_delete), color = Coral)
-                            }
-                        }
-                    }
-                    OutlinedButton(enabled = enabled && rules.size < 32,
-                        onClick = { rules.add("real" to "") }) { Text(stringResource(R.string.dp_add)) }
-                    val header = (if (cache) "1" else "0") + "|" + (if (fake) "1" else "0")
-                    val domains = rules.map { it.second.trim().lowercase() }
-                    val payload = (listOf(header) + rules.mapIndexed { i, r -> r.first + "|" + domains[i] }).joinToString("\n")
-                    Button(enabled = enabled && saved != payload, onClick = {
-                        if (domains.distinct().size != domains.size || domains.any { domain ->
-                            domain.length > 253 || domain.split('.').any {
-                                it.length !in 1..63 || !it.matches(Regex("[a-z0-9-]+")) ||
-                                    it.startsWith("-") || it.endsWith("-")
-                            }
-                        }) dialog = getString(R.string.dp_invalid)
-                        else {
-                            busy = true
-                            core.execute("$tool dns-policy-save", stdin = payload + "\n") { reply ->
-                                busy = false
-                                if (reply.ok) saved = payload else dialog = getString(R.string.doh_failed)
-                            }
-                        }
-                    }) { Text(stringResource(R.string.dp_save)) }
                 }
             }
+            OutlinedButton(enabled = enabled && rules.size < 32,
+                onClick = { rules.add("real" to "") }) { Text(stringResource(R.string.dp_add)) }
+            val header = (if (cache) "1" else "0") + "|" + (if (fake) "1" else "0")
+            val domains = rules.map { it.second.trim().lowercase() }
+            val payload = (listOf(header) + rules.mapIndexed { i, r -> r.first + "|" + domains[i] }).joinToString("\n")
+            Button(enabled = enabled && saved != payload, onClick = {
+                if (domains.distinct().size != domains.size || domains.any { domain ->
+                    domain.length > 253 || domain.split('.').any {
+                        it.length !in 1..63 || !it.matches(Regex("[a-z0-9-]+")) ||
+                            it.startsWith("-") || it.endsWith("-")
+                    }
+                }) dialog = getString(R.string.dp_invalid)
+                else {
+                    busy = true
+                    core.execute("$tool dns-policy-save", stdin = payload + "\n") { reply ->
+                        busy = false
+                        if (reply.ok) saved = payload else dialog = getString(R.string.doh_failed)
+                    }
+                }
+            }) { Text(stringResource(R.string.dp_save)) }
         }
     }
 
@@ -1236,27 +1238,6 @@ class StudioActivity : ComponentActivity() {
         var port by remember { mutableStateOf("") }
         var host by remember { mutableStateOf("") }
         var path by remember { mutableStateOf("/dns-query") }
-        LaunchedEffect(installed, setupRunning, busy) {
-            if (setupRunning) saved = ""
-            if (installed && !setupRunning && !busy && saved.isEmpty()) {
-                core.execute("$tool dns-options") { reply ->
-                    val spec = reply.output.lines().singleOrNull { it.startsWith("DNS_OPTIONS=") }
-                        ?.substringAfter('=') ?: ""
-                    val fields = spec.split('|')
-                    if (reply.ok && fields.size == 6 && fields[0] in providers && fields[1] in protocols) {
-                        provider = fields[0]
-                        proto = fields[1]
-                        if (provider == "custom") {
-                            ip = fields[2]
-                            port = fields[3]
-                            host = fields[4].takeUnless { it == "-" } ?: ""
-                            path = fields[5].takeUnless { it == "-" } ?: "/dns-query"
-                        }
-                        saved = spec
-                    } else saved = "unknown"
-                }
-            }
-        }
         val ready = installed && saved.contains('|')
         val enabled = ready && !connected && !busy
         val secure = proto == "https" || proto == "tls"
@@ -1265,41 +1246,50 @@ class StudioActivity : ComponentActivity() {
             port.trim().ifEmpty { defaultPort }, if (secure) host.trim() else "-",
             if (proto == "https") path.trim() else "-").joinToString("|")
             else "$provider|$proto|-|-|-|-"
-        Card(shape = Shape, colors = CardDefaults.cardColors(containerColor = Layer)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.doh_title), color = White, fontWeight = FontWeight.Bold)
-                Text(stringResource(if (saved == "unknown" || !installed) R.string.doh_update
-                    else R.string.doh_hint), color = Secondary, fontSize = 13.sp)
-                if (ready) {
-                    SettingsChoice(providers, provider, enabled) { provider = it }
-                    SettingsChoice(protocols, proto, enabled) { if (proto != it) port = ""; proto = it }
-                    if (!secure) Text(stringResource(R.string.dns_plain), color = Coral, fontSize = 13.sp)
-                    if (provider == "custom") {
-                        OutlinedTextField(ip, { ip = it }, enabled = enabled, singleLine = true,
-                            label = { Text("IPv4") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(port, { port = it }, enabled = enabled, singleLine = true,
-                            label = { Text(stringResource(R.string.port) + " ($defaultPort)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth())
-                        if (secure) OutlinedTextField(host, { host = it }, enabled = enabled, singleLine = true,
-                            label = { Text(stringResource(R.string.dns_host)) }, modifier = Modifier.fillMaxWidth())
-                        if (proto == "https") OutlinedTextField(path, { path = it }, enabled = enabled,
-                            singleLine = true, label = { Text(stringResource(R.string.dns_path)) },
-                            modifier = Modifier.fillMaxWidth())
-                    }
-                    Button(enabled = enabled && saved != spec, onClick = {
-                        if (spec.length > 540 || !spec.matches(Regex("[a-zA-Z0-9./_|-]+")) || spec.count { it == '|' } != 5) {
-                            dialog = getString(R.string.doh_failed)
-                        } else {
-                            busy = true
-                            core.execute("$tool dns-configure", stdin = spec + "\n") { reply ->
-                                busy = false
-                                if (reply.ok) saved = spec else dialog = getString(R.string.doh_failed)
-                            }
-                        }
-                    }) { Text(stringResource(R.string.dns_save)) }
+        SettingsPanel(R.string.doh_title, "$tool dns-options", saved, { saved = "" }, { reply ->
+            val spec = reply.output.lines().singleOrNull { it.startsWith("DNS_OPTIONS=") }
+                ?.substringAfter('=') ?: ""
+            val fields = spec.split('|')
+            if (reply.ok && fields.size == 6 && fields[0] in providers && fields[1] in protocols) {
+                provider = fields[0]
+                proto = fields[1]
+                if (provider == "custom") {
+                    ip = fields[2]
+                    port = fields[3]
+                    host = fields[4].takeUnless { it == "-" } ?: ""
+                    path = fields[5].takeUnless { it == "-" } ?: "/dns-query"
                 }
+                saved = spec
+            } else saved = "unknown"
+        }) {
+            Text(stringResource(R.string.doh_hint), color = Secondary, fontSize = 13.sp)
+            SettingsChoice(providers, provider, enabled) { provider = it }
+            SettingsChoice(protocols, proto, enabled) { if (proto != it) port = ""; proto = it }
+            if (!secure) Text(stringResource(R.string.dns_plain), color = Coral, fontSize = 13.sp)
+            if (provider == "custom") {
+                OutlinedTextField(ip, { ip = it }, enabled = enabled, singleLine = true,
+                    label = { Text("IPv4") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(port, { port = it }, enabled = enabled, singleLine = true,
+                    label = { Text(stringResource(R.string.port) + " ($defaultPort)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth())
+                if (secure) OutlinedTextField(host, { host = it }, enabled = enabled, singleLine = true,
+                    label = { Text(stringResource(R.string.dns_host)) }, modifier = Modifier.fillMaxWidth())
+                if (proto == "https") OutlinedTextField(path, { path = it }, enabled = enabled,
+                    singleLine = true, label = { Text(stringResource(R.string.dns_path)) },
+                    modifier = Modifier.fillMaxWidth())
             }
+            Button(enabled = enabled && saved != spec, onClick = {
+                if (spec.length > 540 || !spec.matches(Regex("[a-zA-Z0-9./_|-]+")) || spec.count { it == '|' } != 5) {
+                    dialog = getString(R.string.doh_failed)
+                } else {
+                    busy = true
+                    core.execute("$tool dns-configure", stdin = spec + "\n") { reply ->
+                        busy = false
+                        if (reply.ok) saved = spec else dialog = getString(R.string.doh_failed)
+                    }
+                }
+            }) { Text(stringResource(R.string.dns_save)) }
         }
     }
 
