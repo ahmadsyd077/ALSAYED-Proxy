@@ -207,13 +207,13 @@
     <string name="pc_compare">Compare Play downloads</string>
     <string name="pc_off">1 of 2 · Turn Private DNS off</string>
     <string name="pc_on">2 of 2 · Set Private DNS to dns.google</string>
-    <string name="pc_hint">Keep the same proxy and network. Retry the download in Play, then return here immediately.</string>
-    <string name="pc_start">Measure connections</string>
-    <string name="pc_wait">Sampling connections for about 10 seconds…</string>
+    <string name="pc_hint">Use the same network and proxy. Tap below, retry a download as soon as Play opens, then return here after 15 seconds.</string>
+    <string name="pc_start">Start measurement and open Play</string>
+    <string name="pc_wait">Checking the proxy and Private DNS…</string>
     <string name="pc_error">Check root, proxy connection and the requested Private DNS mode, then retry.</string>
     <string name="pc_reset">Start over</string>
     <string name="pc_legend">Peak sockets per group across users · TCP connected / connecting / UDP. Shared UIDs may include other apps. Counts do not prove download success.</string>
-    <string name="pc_partial">Incomplete readings</string>
+    <string name="pc_partial">Partial readings · — means unavailable</string>
     <string name="pc_store">Play Store</string>
     <string name="pc_services">Google services</string>
     <string name="pc_downloads">Download manager</string>
@@ -224,4 +224,8 @@
     <string name="pc_yes">Started</string>
     <string name="pc_no">Stuck</string>
     <string name="pc_other">Unsure</string>
+    <string name="pc_sampling">Measuring for about 15 seconds…</string>
+    <string name="pc_manual">Open Google Play manually now and retry a download.</string>
+    <string name="pc_dns">Android DNS counters</string>
+    <string name="pc_dns_note">Change in total / successes / errors / timeouts / internal errors across networks. Includes other apps. Zero means no counter increase.</string>
 </resources>

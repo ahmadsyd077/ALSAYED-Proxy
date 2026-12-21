@@ -17,57 +17,163 @@ flag(){
 count(){
  printf '%s\n' "$1" | awk -v p="$2" '$0 ~ p {n++} END {print n+0}'
 }
-# Sample socket states by UID. Never emit addresses, ports or raw resolver history.
+# Read-only comparison. Only counters and fixed status labels reach the report.
 if [ "$mode" = --compare ]; then
- private_mode(){ settings get global private_dns_mode 2>/dev/null || echo unknown; }
  google_mode(){
-  case "$(private_mode)" in
+  case "$(settings get global private_dns_mode 2>/dev/null)" in
    off) echo off;;
    hostname) if [ "$(settings get global private_dns_specifier 2>/dev/null)" = dns.google ]; then echo google; else echo other; fi;;
    *) echo other;;
   esac
  }
+ connected(){
+  [ -f "$B/active" ] && [ ! -f "$B/transition" ] &&
+   iptables -t mangle -C OUTPUT -j ASPT_OUT 2>/dev/null
+ }
+ # Read only the server statistics block. Keep server keys in memory to detect
+ # counter resets, server changes and incompatible dumpsys formats.
+ resolver(){
+  dumpsys dnsresolver 2>/dev/null | awk '
+   $1=="NetId:" {network=$2; stats=0; next}
+   /DNS servers:.*total.*successes.*errors.*timeouts.*internal/ {stats=1; next}
+   stats && NF {
+    if ($1 !~ /^[0-9a-fA-F:.]+$/ || network !~ /^[0-9]+$/) {stats=0; next}
+    server=$1
+    if (!sub(/^[^(]*\(/,"")) {print "invalid"; next}
+    gsub(/[,)]/," ")
+    for (i=1;i<=5;i++) if ($i !~ /^[0-9]+$/) {print "invalid"; next}
+    print network "/" server, $1, $2, $3, $4, $5
+   }'
+ }
+ dns_delta(){
+  { printf '%s\n' "$start_dns"; echo AFTER; printf '%s\n' "$end_dns"; } | awk '
+   /^AFTER$/ {after=1; next}
+   NF==0 {next}
+   NF!=6 {bad=1; next}
+   !after {if ($1 in old) bad=1; old[$1]=1; n++; for(i=2;i<=6;i++) val[$1,i]=$i; next}
+   {
+    if (!($1 in old)) bad=1
+    delete old[$1]; n--
+    for(i=2;i<=6;i++) {
+     d=$i-val[$1,i]; if(d<0) bad=1
+     sum[i]+=d
+    }
+    rows++
+   }
+   END {
+    if(bad || n!=0) print "resolver=changed"
+    else if(!rows) print "resolver=unavailable"
+    else {
+     print "resolver=measured"
+     print "dns_delta=" (sum[2]+0) "/" (sum[3]+0) "/" (sum[4]+0) "/" (sum[5]+0) "/" (sum[6]+0)
+    }
+   }'
+ }
  before=$(google_mode)
  field dns_mode "$before"
- [ "$before" != other ] || exit 1
- [ -f "$B/active" ] && [ ! -f "$B/transition" ] &&
-  iptables -t mangle -C OUTPUT -j ASPT_OUT 2>/dev/null || { field status disconnected; exit 1; }
+ case "$before" in off|google) ;; *) exit 1;; esac
+ [ -z "$2" ] || [ "$2" = "$before" ] || exit 1
+ connected || { field status disconnected; exit 1; }
  users=$(pm list users 2>/dev/null | sed -n 's/.*UserInfo{\([0-9][0-9]*\):.*/\1/p')
  ids=$(
   for u in $users; do
    pm list packages -U --user "$u" 2>/dev/null
-  done | awk '$1 ~ /^package:com[.](android[.](vending|providers[.]downloads)|google[.]android[.](gms|gsf))$/ && $2 ~ /^uid:[0-9]+$/ {
-   sub(/^uid:/,"",$2); if (!seen[$2]++) print $2 ":" ($1=="package:com.android.vending"?"store":($1=="package:com.android.providers.downloads"?"downloads":"services"))
-  }'
+  done | awk '
+   $1=="package:com.android.vending" {label="store"}
+   $1=="package:com.android.providers.downloads" {label="downloads"}
+   $1=="package:com.google.android.gms" || $1=="package:com.google.android.gsf" {label="services"}
+   {
+    if(label!="") for(i=2;i<=NF;i++) if($i ~ /^uid:[0-9]+$/) {
+     sub(/^uid:/,"",$i); print "UID", $i, label
+    }
+    label=""
+   }'
  )
- [ -n "$ids" ] || exit 1
- (
-  for i in 1 2 3 4 5 6 7 8; do
+ # No multiline -v arguments. Send the mapping and the samples over stdin.
+ # If procfs is restricted, use ss extended output only when UID tags exist.
+ samples(){
+  printf '%s\n' "$ids"
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
    echo SAMPLE
+   valid=yes
    for f in tcp tcp6 udp udp6; do
-    case "$f" in tcp*) kind=TCP;; *) kind=UDP;; esac
-    echo "$kind"
-    if ! cat "/proc/net/$f" 2>/dev/null; then echo MISSING; fi
+    echo "TABLE $f"
+    cat "/proc/net/$f" 2>/dev/null || valid=no
    done
-   [ "$i" = 8 ] || sleep 1
+   if [ "$valid" = no ]; then
+    echo FALLBACK
+    ss -tunae 2>/dev/null || echo UNREADABLE
+   fi
+   [ "$i" = 16 ] || sleep 1
   done
- ) | awk -v ids="$ids" '
- BEGIN {n=split(ids,a,"\n"); for(i=1;i<=n;i++){split(a[i],b,":"); group[b[1]]=b[2]; found[b[2]]=1}}
- /^SAMPLE/ {sample++;next}
- /^(TCP|UDP)$/ {kind=$1;next}
- /^MISSING/ {missing=1;next}
- $1 ~ /^[0-9]+:$/ && ($8 in group) {
-  g=group[$8]; key=g SUBSEP sample
-  if(kind=="TCP" && $4=="01" && ++est[key]>peak[g]) peak[g]=est[key]
-  if(kind=="TCP" && $4=="02" && ++syn[key]>waits[g]) waits[g]=syn[key]
-  if(kind=="UDP" && ++udp[key]>datagrams[g]) datagrams[g]=udp[key]
  }
- END {
-  print "socket_tables=" (missing?"partial":"complete")
-  for(g in found) print g "=" (peak[g]+0) "/" (waits[g]+0) "/" (datagrams[g]+0)
- }'
- [ "$before" = "$(google_mode)" ] && [ -f "$B/active" ] && [ ! -f "$B/transition" ] || exit 1
- field status complete
+ aggregate(){
+  awk '
+   function record(id,kind,st,   g,k) {
+    if(!(id in owner)) return
+    g=owner[id]
+    k=g ":" sample ":" src
+    if(kind=="udp") udp[k]++
+    else if(st=="01" || st=="ESTAB" || st=="ESTABLISHED") est[k]++
+    else if(st=="02" || st=="SYN-SENT") syn[k]++
+   }
+   $1=="UID" {owner[$2]=$3; known[$3]=1; next}
+   $1=="SAMPLE" {sample++; src="proc"; next}
+   $1=="TABLE" {proto=substr($2,1,3); next}
+   $1=="FALLBACK" {src="ss"; fallback[sample]=1; next}
+   $1=="UNREADABLE" {failed[sample]=1; next}
+   src=="proc" && $1=="sl" {headers[sample]++; next}
+   src=="proc" && $1 ~ /^[0-9]+:$/ && $8 ~ /^[0-9]+$/ {record($8,proto,$4); next}
+   src=="ss" && $1 ~ /^(tcp|udp)6?$/ {
+    for(i=3;i<=NF;i++) if($i ~ /^uid:[0-9]+$/) {
+     sub(/^uid:/,"",$i); tagged[sample]=1
+     record($i,substr($1,1,3),$2); break
+    }
+   }
+   END {
+    for(i=1;i<=sample;i++) {
+     if(failed[i]) continue
+     if(fallback[i]) {if(!tagged[i]) continue; src="ss"; used++}
+     else {if(headers[i]!=4) continue; src="proc"}
+     good++
+     for(g in known) {
+      k=g ":" i ":" src
+      if(est[k]+0>peak[g]+0) peak[g]=est[k]
+      if(syn[k]+0>pending[g]+0) pending[g]=syn[k]
+      if(udp[k]+0>datagrams[g]+0) datagrams[g]=udp[k]
+     }
+    }
+    print "samples=" (good+0)
+    if(!good) {print "socket_source=unavailable"; exit}
+    if(used==good) print "socket_source=ss"
+    else if(used) print "socket_source=mixed"
+    else print "socket_source=proc"
+    for(g in known) print g "=" (peak[g]+0) "/" (pending[g]+0) "/" (datagrams[g]+0)
+   }'
+ }
+ start_dns=$(resolver) || start_dns=invalid
+ echo READY
+ readings=$(samples | aggregate 2>/dev/null) || readings=""
+ end_dns=$(resolver) || end_dns=invalid
+ [ "$before" = "$(google_mode)" ] && connected || exit 1
+ dns=$(dns_delta 2>/dev/null) || dns=""
+ case "$dns" in resolver=*) printf '%s\n' "$dns";; *) field resolver unavailable;; esac
+ case "$readings" in
+  samples=*) printf '%s\n' "$readings";;
+  *) field socket_source parser_error; field samples 0;;
+ esac
+ complete=yes
+ for key in store services downloads; do
+  printf '%s\n' "$readings" | grep -q "^$key=" || complete=no
+ done
+ printf '%s\n' "$readings" | grep -qx 'samples=16' || complete=no
+ if [ "$complete" = yes ]; then field socket_tables complete; else field socket_tables partial; fi
+ if [ -z "$ids" ]; then field uid_map unavailable; fi
+ if [ "$complete" = yes ] && printf '%s\n' "$dns" | grep -q '^dns_delta='; then
+  field status complete
+ else
+  field status partial
+ fi
  exit 0
 fi
 echo 'ALSayED P0 REPORT v1'

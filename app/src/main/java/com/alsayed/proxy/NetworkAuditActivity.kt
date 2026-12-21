@@ -25,6 +25,34 @@ class NetworkAuditActivity : Activity() {
     private lateinit var reset: Button
     private var first = ""
     private var second = ""
+    private var foreground = false
+    private var pending: CoreReply? = null
+    private val groups = mapOf("store" to R.string.pc_store, "services" to R.string.pc_services,
+        "downloads" to R.string.pc_downloads)
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        pending?.let { pending = null; comparisonResult(it) }
+    }
+
+    override fun onPause() {
+        foreground = false
+        super.onPause()
+    }
+
+    private fun openPlay() {
+        if (!foreground || !running || isFinishing || isDestroyed) return
+        guide.setText(R.string.pc_sampling)
+        try {
+            val intent = packageManager.getLaunchIntentForPackage("com.android.vending")
+            if (intent != null) startActivity(intent) else guide.setText(R.string.pc_manual)
+        } catch (_: android.content.ActivityNotFoundException) {
+            guide.setText(R.string.pc_manual)
+        } catch (_: SecurityException) {
+            guide.setText(R.string.pc_manual)
+        }
+    }
 
     override fun onSaveInstanceState(out: Bundle) {
         out.putString("first", first)
@@ -91,6 +119,7 @@ class NetworkAuditActivity : Activity() {
 
     private fun showComparison() {
         val complete = second.isNotEmpty()
+        val partial = listOf(first, second).any { it.isNotEmpty() && it.metric("status") != "complete" }
         measure.visibility = if (complete) android.view.View.GONE else android.view.View.VISIBLE
         reset.visibility = if (first.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
         report.text = ""
@@ -99,9 +128,10 @@ class NetworkAuditActivity : Activity() {
         guide.text = buildString {
             if (!complete) {
                 appendLine(getString(if (first.isEmpty()) R.string.pc_off else R.string.pc_on))
+                if (partial) appendLine(getString(R.string.pc_partial))
                 append(getString(R.string.pc_hint))
             } else {
-                appendLine(getString(R.string.pc_done))
+                appendLine(getString(if (partial) R.string.pc_partial else R.string.pc_done))
                 appendLine(getString(R.string.pc_cols))
                 fun outcome(sample: String) = getString(when (sample.metric("download")) {
                     "started" -> R.string.pc_yes
@@ -109,14 +139,14 @@ class NetworkAuditActivity : Activity() {
                     else -> R.string.pc_other
                 })
                 appendLine(outcome(first) + " → " + outcome(second))
-                val groups = mapOf("store" to R.string.pc_store, "services" to R.string.pc_services,
-                    "downloads" to R.string.pc_downloads)
+                fun pair(key: String) = "\u2066" + first.metric(key) + " → " + second.metric(key) + "\u2069"
+                appendLine(getString(R.string.pc_dns))
+                appendLine(pair("dns_delta"))
+                appendLine(getString(R.string.pc_dns_note))
                 for ((key, label) in groups) {
                     appendLine(getString(label))
-                    appendLine("\u2066" + first.metric(key) + " → " + second.metric(key) + "\u2069")
+                    appendLine(pair(key))
                 }
-                if (listOf(first, second).any { sample -> sample.metric("socket_tables") != "complete" ||
-                        groups.keys.any { sample.metric(it) == "—" } }) appendLine(getString(R.string.pc_partial))
                 append(getString(R.string.pc_legend))
             }
         }
@@ -125,7 +155,7 @@ class NetworkAuditActivity : Activity() {
     private fun comparisonResult(result: CoreReply) {
         val expected = if (first.isEmpty()) "off" else "google"
         if (!result.ok || result.output.metric("dns_mode") != expected ||
-            result.output.metric("status") != "complete") {
+            result.output.metric("status") !in listOf("complete", "partial")) {
             showComparison()
             guide.append("\n" + getString(R.string.pc_error))
             return
@@ -134,7 +164,17 @@ class NetworkAuditActivity : Activity() {
         android.app.AlertDialog.Builder(this).setTitle(R.string.pc_outcome)
             .setItems(arrayOf(getString(R.string.pc_yes), getString(R.string.pc_no), getString(R.string.pc_other))) { _, index ->
                 val outcome = listOf("started", "stuck", "unknown")[index]
-                val sample = result.output.lineSequence().filter { it.matches(Regex("(dns_mode=(off|google)|socket_tables=(complete|partial)|status=complete|(store|services|downloads)=[0-9]+/[0-9]+/[0-9]+)")) }.joinToString("\n") + "\ndownload=" + outcome
+                val allowed = Regex("dns_mode=(off|google)|socket_tables=(complete|partial)|" +
+                    "socket_source=(proc|ss|mixed|parser_error|unavailable)|uid_map=unavailable|" +
+                    "resolver=(measured|changed|unavailable)|dns_delta=[0-9]+(/[0-9]+){4}|" +
+                    "samples=[0-9]+|(store|services|downloads)=[0-9]+(/[0-9]+){2}")
+                val data = result.output.lineSequence().map { it.trim() }
+                    .filter { allowed.matches(it) }.joinToString("\n")
+                val full = result.output.metric("status") == "complete" &&
+                    data.metric("samples") == "16" && data.metric("socket_tables") == "complete" &&
+                    data.metric("dns_delta") != "—" && groups.keys.all { data.metric(it) != "—" }
+                val status = if (full) "complete" else "partial"
+                val sample = "$data\nstatus=$status\ndownload=$outcome"
                 if (first.isEmpty()) first = sample else second = sample
                 showComparison()
             }.show()
@@ -156,13 +196,15 @@ class NetworkAuditActivity : Activity() {
         measure.isEnabled = false; reset.isEnabled = false
         if (compare) guide.setText(R.string.pc_wait)
         report.setText(R.string.audit_running)
-        val mode = if (compare) "--compare" else if (active) "--probe" else "--snapshot"
-        CoreClient(this).execute("sh '" + file.absolutePath + "' " + mode, seconds = if (active) 280 else 120) { result ->
+        val expected = if (first.isEmpty()) "off" else "google"
+        val mode = if (compare) "--compare $expected" else if (active) "--probe" else "--snapshot"
+        CoreClient(this).execute("sh '" + file.absolutePath + "' " + mode, seconds = if (active) 280 else 120,
+            onReady = if (compare) ::openPlay else null) { result ->
             file.delete()
             if (isFinishing || isDestroyed) return@execute
             if (compare) {
                 finishReport("")
-                comparisonResult(result)
+                if (foreground) comparisonResult(result) else pending = result
                 return@execute
             }
             if (active) {

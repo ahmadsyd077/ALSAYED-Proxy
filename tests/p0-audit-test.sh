@@ -39,16 +39,63 @@ if sh "$tmp/audit.sh" --bad >/dev/null 2>&1; then echo 'Invalid mode accepted'; 
 touch "$tmp/core/active"
 mkdir -p "$tmp/net"
 sed "s|/proc/net/|$tmp/net/|g;s/ || sleep 1/ || true/" "$tmp/audit.sh" > "$tmp/compare.sh"
-for f in tcp6 udp6; do : > "$tmp/net/$f"; done
-printf '%s\n' '0: fixture-secret hidden 01 a b c 10001' '1: x y 02 a b c 10001' '2: x y 01 a b c 999' > "$tmp/net/tcp"
-echo '0: x y 07 a b c 10001' > "$tmp/net/udp"
-sh "$tmp/compare.sh" --compare > "$tmp/result"
-grep -Fx 'dns_mode=google' "$tmp/result"
-grep -Fx 'store=1/1/1' "$tmp/result"
-grep -Fx 'status=complete' "$tmp/result"
-if grep -q fixture-secret "$tmp/result"; then exit 1; fi
+# Simulate Android multi-user inventory with shared services and different field order.
+cat > "$tmp/bin/pm" <<'MOCK'
+#!/bin/sh
+case "$*" in
+ 'list users') echo 'UserInfo{0:Owner:13}'; echo 'UserInfo{10:Other:14}';;
+ *'--user 0')
+  echo 'package:com.android.vending uid:10001'
+  echo 'package:com.google.android.gms uid:10002'
+  echo 'package:com.google.android.gsf uid:10002'
+  echo 'package:com.android.providers.downloads versionCode:1 uid:10003';;
+ *'--user 10') echo 'package:com.android.vending uid:1010001';;
+esac
+MOCK
+export AUDIT_FIXTURE="$tmp"
+cat > "$tmp/bin/dumpsys" <<'MOCK'
+#!/bin/sh
+echo 'NetId: 103'
+echo '  DNS servers: # IP (total, successes, errors, timeouts, internal errors, RTT avg, last sample)'
+if [ -f "$AUDIT_FIXTURE/seen" ]; then
+ echo '    192.0.2.1 (17, 12, 1, 3, 1, 48ms, 0s)'
+else
+ echo '    192.0.2.1 (10, 10, 0, 0, 0, 32ms, 1s)'
+ touch "$AUDIT_FIXTURE/seen"
+fi
+echo '  DNS parameters: fixture-secret'
+MOCK
+for f in tcp tcp6 udp udp6; do echo ' sl local_address rem_address st' > "$tmp/net/$f"; done
+printf '%s\n' '0: fixture-secret hidden 01 a b c 10001' '1: x y 02 a b c 10001' '2: x y 01 a b c 999' >> "$tmp/net/tcp"
+echo '0: x y 07 a b c 10001' >> "$tmp/net/udp"
+echo '1: x y 01 a b c 1010001' >> "$tmp/net/tcp6"
+echo '2: x y 01 a b c 10002' >> "$tmp/net/tcp6"
+sh "$tmp/compare.sh" --compare google > "$tmp/result"
+for line in READY dns_mode=google store=2/1/1 services=1/0/0 downloads=0/0/0 samples=16 socket_source=proc dns_delta=7/2/1/3/1 status=complete; do
+ grep -Fx "$line" "$tmp/result"
+done
+if grep -Eq 'fixture-secret|192[.]0[.]2[.]1|10001' "$tmp/result"; then exit 1; fi
+if sh "$tmp/compare.sh" --compare off; then exit 1; fi
 sed -i 's/echo hostname/echo off/' "$tmp/bin/settings"
-sh "$tmp/compare.sh" --compare | grep -Fx 'dns_mode=off'
+sh "$tmp/compare.sh" --compare off | grep -Fx 'dns_mode=off'
+rm "$tmp/net/tcp6"
+cat > "$tmp/bin/ss" <<'MOCK'
+#!/bin/sh
+echo 'tcp ESTAB 0 0 fixture-secret hidden uid:10001 ino:1'
+echo 'udp UNCONN 0 0 fixture-secret hidden uid:10003 ino:2'
+MOCK
+sh "$tmp/compare.sh" --compare off > "$tmp/result"
+grep -Fx 'socket_source=ss' "$tmp/result"
+grep -Fx 'store=1/0/0' "$tmp/result"
+grep -Fx 'downloads=0/0/1' "$tmp/result"
+if grep -q fixture-secret "$tmp/result"; then exit 1; fi
+echo 'exit 1' > "$tmp/bin/ss"
+echo 'exit 1' > "$tmp/bin/dumpsys"
+sh "$tmp/compare.sh" --compare off > "$tmp/result"
+grep -Fx 'status=partial' "$tmp/result"
+grep -Fx 'resolver=unavailable' "$tmp/result"
+grep -Fx 'socket_source=unavailable' "$tmp/result"
+if grep -Eq '^(store|services|downloads|dns_delta)=' "$tmp/result"; then exit 1; fi
 rm "$tmp/core/active"
 if sh "$tmp/compare.sh" --compare; then exit 1; fi
-echo 'PASS: fixture snapshot, invalid mode, redaction and non-acceptance labels'
+echo 'PASS: DNS deltas, multi-user sockets, fallback, partial readings, mode checks and redaction'
