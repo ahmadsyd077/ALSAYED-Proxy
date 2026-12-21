@@ -112,6 +112,7 @@ case "${1:-}" in
   IFS= read -r mode || :
   if [ -z "$mode" ] && [ -f "$P/$id.profile" ]; then mode=$(sed -n '3p' "$P/$id.profile"); fi
   case "${mode:-both}" in both|tcp|udp|uot) ;; *) exit 1;; esac
+  if [ -d "$B/tether-run" ] && grep -q " $id$" "$B/tether-policy"; then echo "Stop hotspot routing before editing this profile"; exit 1; fi
   tmp="$P/$id.tmp"
   printf '%s\n%s\n%s\n' "$name" "$raw" "${mode:-both}" > "$tmp"
   chmod 600 "$tmp"
@@ -197,6 +198,7 @@ case "${1:-}" in
   id=${2:-}
   valid_id "$id" || exit 1
   [ -f "$P/$id.profile" ] || exit 1
+  if [ -f "$B/tether-policy" ] && grep -q " $id$" "$B/tether-policy"; then echo "Remove hotspot assignments first"; exit 1; fi
   rm -f "$P/$id.profile"
   echo "PROFILE_DELETED";;
  *) echo "Unsupported operation"; exit 1;;

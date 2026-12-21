@@ -29,7 +29,7 @@ finish_install(){
  exit "$rc"
 }
 trap finish_install EXIT
-if [ -f "$B/active" ] || [ -f "$B/transition" ]; then echo "Stop the current connection before updating"; exit 1; fi
+if [ -d "$B/tether-run" ] || [ -f "$B/active" ] || [ -f "$B/transition" ]; then echo "Stop the current connection before updating"; exit 1; fi
 mkdir -p -m 700 "$B/bin"
 # Private curl bootstrap; never overwrite KernelSU tools.
 KBB=
@@ -803,6 +803,7 @@ change(){
 JSON
  apply_dns "$CFG.new" && apply_transport && apply_options "$CFG.new" || { rm -f "$CFG.new" "$CFG.transport"; return 1; }
 
+ if [ "${HS_RENDER:-0}" = 1 ]; then return 0; fi
  if [ "${TEST_ONLY:-0}" = 2 ]; then
  if "$BIN" check -c "$CFG.new" && timeout 30 "$BIN" -c "$CFG.new" -o proxy tools fetch https://1.1.1.1/cdn-cgi/trace &&
     { [ "$transport" != uot ] && [ "$transport" != udp ] || timeout 30 "$BIN" -c "$CFG.new" -o proxy tools stun; }; then
@@ -1098,7 +1099,7 @@ start(){
   if iptables -t mangle -S | grep -Eq -- '-j ASPT_HOTSPOT( |$)'; then err 'Hotspot chain still referenced'; return 1; fi
   iptables -t mangle -F ASPT_HOTSPOT && iptables -t mangle -X ASPT_HOTSPOT || return 1
  fi
- if iptables -t mangle -S | grep -Eq 'TPROXY|BOX_LOCAL|BOX_EXTERNAL'; then
+ if iptables -t mangle -S | grep -v '^-A ASH_ROUTE ' | grep -Eq 'TPROXY|BOX_LOCAL|BOX_EXTERNAL'; then
  err 'Existing transparent proxy detected; stop it first'
  return 1
  fi
@@ -1262,6 +1263,7 @@ transition_start(){
  touch "$BASE/transition" || return 1
  for f in iptables ip6tables; do
   for hook in OUTPUT FORWARD; do
+   if [ "$hook" = FORWARD ] && [ -s "$BASE/tether-run/token" ]; then continue; fi
    c=ASPT_SW_$hook
    "$f" -N "$c" || return 1
    if [ "$hook" = OUTPUT ]; then
@@ -1356,10 +1358,348 @@ apply_policy(){
  return 1
 }
 
+# Independent tether routing. Keep phone and tether lifecycle, marks and config files separate.
+HS=$BASE/tether-run
+HP=$BASE/tether-policy
+hs_interfaces(){
+ dumpsys tethering 2>/dev/null | awk '$2=="-" && $3=="TetheredState" && $1 ~ /^[a-zA-Z0-9_.-]+$/ {print $1}' | sort -u
+}
+hs_devices(){
+ ip -4 neigh show dev "$1" 2>/dev/null | awk '
+  $1 ~ /^[0-9.]+$/ && !/FAILED|INCOMPLETE|NOARP/ {
+   for(i=2;i<NF;i++) if($i=="lladdr") {
+    mac=toupper($(i+1))
+    if(length(mac)==17 && mac ~ /^[0-9A-F][02468ACE]:/ && split(mac,m,":")==6 && mac !~ /[^0-9A-F:]/ && mac!="00:00:00:00:00:00")
+     print mac,$1
+   }
+  }' | sort -u
+}
+hs_policy(){
+ if [ -f "$HP" ]; then cat "$HP"; else echo '1 block'; fi
+}
+hs_validate(){
+ awk '
+ function target(x){return x=="direct" || x=="block" || (length(x)==24 && x~/^[a-f0-9]+$/)}
+ NF!=2 || !target($2) {exit 1}
+ NR==1 {if($1!="0" && $1!="1") exit 1; next}
+ {
+  if(seen[$1]++ || length($1)!=17 || split($1,m,":")!=6 || $1=="00:00:00:00:00:00" || m[1]!~/^[0-9A-F][02468ACE]$/) exit 1
+  for(i=1;i<=6;i++) if(m[i]!~/^[0-9A-F][0-9A-F]$/) exit 1
+ }
+ END{if(NR<1 || NR>257) exit 1}
+ ' "$1" || return 1
+ while read -r who dest; do
+  case "$dest" in direct|block) ;; *) [ -f "$BASE/profiles/$dest.profile" ] || { echo MISSING_PROFILE; return 1; };; esac
+ done < "$1"
+}
+hs_close_lock(){
+ for fdpath in /proc/self/fd/*; do
+  fd=${fdpath##*/}
+  case "$fd" in 0|1|2|*[!0-9]*) continue;; esac
+  if [ "$(readlink "$fdpath" 2>/dev/null)" = "$BASE/operation.lock" ]; then eval "exec $fd>&-"; fi
+ done
+}
+hs_alive(){
+ [ -s "$HS/$1.pid" ] || return 1
+ hp_pid=$(cat "$HS/$1.pid") || return 1
+ case "$hp_pid" in ''|*[!0-9]*) return 1;; esac
+ [ "$(readlink "/proc/$hp_pid/exe" 2>/dev/null)" = "$BIN" ] &&
+  tr '\000' '\n' < "/proc/$hp_pid/cmdline" | grep -Fxq "$HS/$1.json"
+}
+hs_render(){
+ # Use the same DNS policy, transport validation and options as the handset.
+ CFG="$HS/$1.json"
+ PORT=$2
+ if [ "$1" = direct ]; then
+  transport=both
+  raw=127.0.0.1:1
+ else
+  file="$BASE/profiles/$1.profile"
+  raw=$(sed -n '2p' "$file") || return 1
+  transport=$(sed -n '3p' "$file") || return 1
+  transport=${transport:-both}
+ fi
+ printf '%s\n' "$raw" | HS_RENDER=1 TEST_ONLY=2 change >/dev/null || return 1
+ if [ "$1" = direct ]; then
+  # Direct has no SOCKS server. Keep the same DNS rules, including FakeIP.
+  awk '
+   /^ "outbounds":/ {skip=1; next}
+   skip && /^ "route":/ {print prev; prev=""; print " \"outbounds\":[{\"type\":\"direct\",\"tag\":\"proxy\"}],"; skip=0}
+   !skip && /"detour":"proxy"/ {sub(/,$/,"",prev); next}
+   !skip {if(prev!="") {print prev} prev=$0}
+   END {print prev}
+  ' "$CFG.new" > "$CFG" || return 1
+  rm -f "$CFG.new"
+ else
+  mv "$CFG.new" "$CFG" || return 1
+ fi
+ "$BIN" check -c "$CFG" >/dev/null 2>&1
+}
+hs_engine(){
+ hx=$(printf '%04X' "$2")
+ awk -v suffix=":$hx" '$2 ~ (suffix "$") && ($4=="0A" || $4=="07"){exit 1}' /proc/net/tcp /proc/net/udp || return 1
+ (hs_render "$1" "$2") || return 1
+ (hs_close_lock; exec "$BASE/bin/busybox" nohup "$BIN" run -c "$HS/$1.json") </dev/null >/dev/null 2>&1 &
+ hp_pid=$!
+ echo "$hp_pid" > "$HS/$1.pid" || return 1
+ hx=$(printf '%04X' "$2")
+ for wait_step in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  "$BASE/bin/busybox" sleep 0.1
+  kill -0 "$hp_pid" 2>/dev/null || return 1
+  if hs_alive "$1" &&
+   awk -v a="0100007F:$hx" '$2==a && $4=="0A"{ok=1} END{exit !ok}' /proc/net/tcp &&
+   awk -v a="0100007F:$hx" '$2==a && $4=="07"{ok=1} END{exit !ok}' /proc/net/udp; then return 0; fi
+ done
+ return 1
+}
+hs_unhook(){
+ if "$1" -t "$2" -C "$3" -i "$HI" -j "$4" 2>/dev/null; then
+  "$1" -t "$2" -D "$3" -i "$HI" -j "$4" || return 1
+ fi
+}
+hs_remove(){
+ if "$1" -t "$2" -S "$3" >/dev/null 2>&1; then
+  "$1" -t "$2" -F "$3" && "$1" -t "$2" -X "$3" || return 1
+ fi
+}
+hs_release(){
+ [ -d "$HS" ] || return 0
+ iptables -t mangle -S >/dev/null && iptables -S >/dev/null && ip6tables -S >/dev/null || return 1
+ read -r HI HM HT < "$HS/context" || return 1
+ rm -f "$HS/token"
+ hs_unhook iptables mangle PREROUTING ASH_ROUTE || return 1
+ hs_remove iptables mangle ASH_ROUTE || return 1
+ if iptables -t mangle -C POSTROUTING -o "$HI" -j ASH_DOWN 2>/dev/null; then
+  iptables -t mangle -D POSTROUTING -o "$HI" -j ASH_DOWN || return 1
+ fi
+ for chain in ASH_UP ASH_DOWN; do hs_remove iptables mangle "$chain" || return 1; done
+ for f in "$HS"/*.pid; do
+  [ -f "$f" ] || continue
+  id=${f##*/}
+  if hs_alive "${id%.pid}"; then kill "$hp_pid" || return 1; fi
+ done
+ if [ -e "$HS/rule" ] && ip -4 rule show | grep -q "^$HT:"; then
+  ip -4 rule del pref "$HT" fwmark "$HM/$HM" lookup "$HT" || return 1
+  rm -f "$HS/rule"
+ fi
+ if [ -e "$HS/route" ] && [ -n "$(ip -4 route show table "$HT" 2>/dev/null)" ]; then
+  ip -4 route del local default dev lo table "$HT" || return 1
+  rm -f "$HS/route"
+ fi
+ if [ "$1" = keep ]; then
+  rm -f "$HS"/*.pid "$HS"/*.json "$HS"/*.new "$HS/ports" "$HS/clients"
+  return 0
+ fi
+ hs_unhook ip6tables filter INPUT ASH_DNS6 || return 1
+ hs_remove ip6tables filter ASH_DNS6 || return 1
+ for family in iptables ip6tables; do
+  hs_unhook "$family" filter FORWARD ASH_GUARD || return 1
+  hs_remove "$family" filter ASH_GUARD || return 1
+ done
+ hs_unhook iptables mangle PREROUTING ASH_HOLD || return 1
+ hs_remove iptables mangle ASH_HOLD || return 1
+ rm -rf "$HS"
+}
+hs_hold(){
+ iptables -t mangle -C PREROUTING -i "$HI" -j ASH_HOLD 2>/dev/null ||
+  iptables -t mangle -I PREROUTING 1 -i "$HI" -j ASH_HOLD
+}
+hs_guard(){
+ iptables -t mangle -N ASH_HOLD &&
+ iptables -t mangle -A ASH_HOLD -p udp --sport 68 --dport 67 -j RETURN &&
+ iptables -t mangle -A ASH_HOLD -j DROP && hs_hold || return 1
+ for family in iptables ip6tables; do
+  "$family" -N ASH_GUARD && "$family" -A ASH_GUARD -j DROP &&
+   "$family" -I FORWARD 1 -i "$HI" -j ASH_GUARD || return 1
+ done
+ ip6tables -N ASH_DNS6 &&
+ ip6tables -A ASH_DNS6 -p udp --dport 53 -j DROP &&
+ ip6tables -A ASH_DNS6 -p tcp --dport 53 -j DROP &&
+ ip6tables -I INPUT 1 -i "$HI" -j ASH_DNS6
+}
+hs_target(){
+ who=$1; dest=$2
+ set --
+ if [ "$who" != default ]; then set -- -m mac --mac-source "$who"; fi
+ dest_port=$(awk -v d="$dest" '$1==d {print $2}' "$HS/ports")
+ if [ "$dest" != block ] && [ -n "$dest_port" ]; then
+  for protocol in tcp udp; do
+   iptables -t mangle -A ASH_ROUTE "$@" -p "$protocol" -j TPROXY --on-ip 127.0.0.1 --on-port "$dest_port" --tproxy-mark "$HM/$HM" || return 1
+  done
+ fi
+ # No fall-through to the default when a profile is unavailable.
+ iptables -t mangle -A ASH_ROUTE "$@" -j DROP
+}
+hs_rules(){
+ iptables -t mangle -F ASH_ROUTE &&
+ iptables -t mangle -A ASH_ROUTE -p udp --sport 68 --dport 67 -j RETURN &&
+ iptables -t mangle -A ASH_ROUTE -j ASH_UP || return 1
+ read -r protection fallback < "$HP" || return 1
+ while read -r client target; do
+  case "$client" in 1|0) continue;; esac
+  hs_target "$client" "$target" || return 1
+ done < "$HP"
+ hs_target default "$fallback"
+}
+hs_meter(){
+ # One rule per (MAC, address) for the return path. No ACCEPT targets.
+ hs_devices "$HI" | awk '!seen[$1]++' > "$HS/discovered" || return 1
+ while read -r mac addr; do
+  grep -Fxq "$mac $addr" "$HS/clients" && continue
+  iptables -t mangle -A ASH_UP -m mac --mac-source "$mac" || return 1
+  iptables -t mangle -A ASH_DOWN -d "$addr/32" || return 1
+  printf '%s %s\n' "$mac" "$addr" >> "$HS/clients" || return 1
+ done < "$HS/discovered"
+}
+hs_totals(){
+ iptables -t mangle -nvxL "$1" --line-numbers 2>/dev/null |
+  awk '$1~/^[0-9]+$/ && $3~/^[0-9]+$/ {print $1,$3}'
+}
+hs_read(){
+ echo HS_V1
+ hs_policy | sed 's/^/RULE /'
+ if [ ! -d "$HS" ]; then
+  echo HS_OFF
+  for iface in $(hs_interfaces); do hs_devices "$iface" | awk '{print "CLIENT",$1,"- -"}'; done
+  return 0
+ fi
+ read -r HI HM HT < "$HS/context" || return 1
+ if [ ! -s "$HS/token" ]; then echo HS_REPAIR; return 0; fi
+ if [ "$(hs_interfaces)" != "$HI" ] || [ "$(settings get global tether_offload_disabled)" != 1 ]; then echo HS_CHANGED; else echo HS_ON; fi
+ while read -r key p; do
+  if ! hs_alive "$key"; then echo "DOWN $key"; fi
+ done < "$HS/engines"
+ [ ! -f "$HS/failed" ] || sed 's/^/DOWN /' "$HS/failed"
+ {
+  hs_totals ASH_UP | sed 's/^/U /'
+  hs_totals ASH_DOWN | sed 's/^/D /'
+  sed 's/^/M /' "$HS/clients"
+  hs_devices "$HI" | sed 's/^/C /'
+ } | awk '
+  $1=="U"{u[$2]=$3}
+  $1=="D"{d[$2]=$3}
+  $1=="M"{n++;idx[$2 " " $3]=n}
+  $1=="C" && !seen[$2]++ {
+   k=idx[$2 " " $3]; if(k in u && k in d) print "CLIENT",$2,u[k],d[k]
+   else print "CLIENT",$2,"- -"
+  }'
+}
+hs_update_ports(){
+ read -r protection fallback < "$HP" || return 1
+ : > "$HS/candidate" || return 1
+ direct_port=
+ if [ "$protection" = 0 ] && hs_alive direct; then
+  direct_port=$(awk '$1=="direct"{print $2}' "$HS/engines")
+ fi
+ while read -r key p; do
+  if hs_alive "$key"; then echo "$key $p"
+  elif [ -n "$direct_port" ]; then echo "$key $direct_port"; fi
+ done < "$HS/engines" > "$HS/candidate" || return 1
+ if [ -n "$direct_port" ]; then
+  while read -r key; do echo "$key $direct_port"; done < "$HS/failed" >> "$HS/candidate"
+ fi
+ if [ ! -f "$HS/ports" ] || [ "$(cat "$HS/candidate")" != "$(cat "$HS/ports")" ]; then
+  hs_hold && mv "$HS/candidate" "$HS/ports" && hs_rules &&
+   hs_unhook iptables mangle PREROUTING ASH_HOLD || { rm -f "$HS/token"; return 1; }
+ fi
+}
+hs_tick(){
+ [ -s "$HS/token" ] && [ "$1" = "$(cat "$HS/token")" ] || return 1
+ read -r HI HM HT < "$HS/context" || return 1
+ hs_update_ports || return 1
+ hs_meter
+}
+hs_run(){
+ [ ! -e "$BASE/transition" ] || return 1
+ iface=$(hs_interfaces)
+ case "$iface" in ''|*[!a-zA-Z0-9_.-]*|lo) echo HS_INTERFACE; return 1;; esac
+ [ "$(settings get global tether_offload_disabled)" = 1 ] || { echo HS_OFFLOAD; return 1; }
+ if [ -f "$BASE/active" ] && [ "$(cat "$BASE/hotspot-mode" 2>/dev/null)" = proxy ]; then echo HS_LEGACY; return 1; fi
+ [ -x "$BIN" ] || return 1
+ if [ -d "$HS" ]; then
+  read -r HI HM HT < "$HS/context" || return 1
+  [ "$HI" = "$iface" ] && [ -s "$HS/token" ] || { echo HS_RESTART; return 1; }
+  hs_hold && hs_release keep || return 1
+ else
+  HI=$iface
+  HT=9696
+  [ "$TABLE" != "$HT" ] || HT=9697
+  HM=0x40000000
+  [ "$MARK" != "$HM" ] || HM=0x20000000
+  (TABLE=$HT; MARK=$HM; PORT=26100; routing_conflicts) || return 1
+  for name in ASH_ROUTE ASH_UP ASH_DOWN ASH_HOLD; do
+   if iptables -t mangle -S "$name" >/dev/null 2>&1; then return 1; fi
+  done
+  for family in iptables ip6tables; do
+   if "$family" -S ASH_GUARD >/dev/null 2>&1; then return 1; fi
+  done
+  if ip6tables -S ASH_DNS6 >/dev/null 2>&1; then return 1; fi
+  mkdir "$HS" && echo "$HI $HM $HT" > "$HS/context" && hs_guard || return 1
+ fi
+ mv "$HP.new" "$HP" && echo direct > "$BASE/hotspot-mode" || return 1
+ ip -4 route add local default dev lo table "$HT" && touch "$HS/route" &&
+ ip -4 rule add pref "$HT" fwmark "$HM/$HM" lookup "$HT" && touch "$HS/rule" || return 1
+ for name in ASH_ROUTE ASH_UP ASH_DOWN; do
+  iptables -t mangle -N "$name" || return 1
+ done
+ : > "$HS/clients"
+ : > "$HS/engines"
+ : > "$HS/failed"
+ hs_meter || return 1
+ iptables -t mangle -I POSTROUTING 1 -o "$HI" -j ASH_DOWN || return 1
+ # Each distinct target has its own DNS context and listener. Never reuse
+ # the phone configuration, credentials, PID, policy mark or routing table.
+ awk 'NR==1 && $1==0 {print "direct"} $2!="block" {print $2}' "$HP" | sort -u > "$HS/targets"
+ hp=26100
+ while read -r key; do
+  [ "$hp" != "$PORT" ] || hp=$((hp+1))
+  if hs_engine "$key" "$hp"; then
+   echo "$key $hp" >> "$HS/engines"
+  else
+   echo "$key" >> "$HS/failed"
+  fi
+  hp=$((hp+1))
+ done < "$HS/targets"
+ iptables -t mangle -I PREROUTING 2 -i "$HI" -j ASH_ROUTE || return 1
+ hs_update_ports || return 1
+ token=$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')
+ [ -n "$token" ] && echo "$token" > "$HS/token" || return 1
+ (hs_close_lock; exec "$BASE/bin/busybox" nohup /system/bin/sh "$BASE/tool.sh" hs-watch "$token") </dev/null >/dev/null 2>&1 &
+ echo HS_STARTED
+}
+hs_apply(){
+ cat > "$HP.new" && hs_validate "$HP.new" || { rm -f "$HP.new"; return 1; }
+ case "$1" in
+  start) hs_run;;
+  save) [ ! -d "$HS" ] && mv "$HP.new" "$HP";;
+  *) return 1;;
+ esac
+}
+
+# Only read-only status and the token-bound timer bypass the operation lock.
+case "$1" in
+ hs-read) hs_read; exit $?;;
+ hs-watch)
+  while [ -s "$HS/token" ] && [ "$2" = "$(cat "$HS/token")" ]; do
+   sleep 5
+   ASPT_LOCKED=0 /system/bin/sh "$BASE/tool.sh" hs-tick "$2" || :
+  done
+  exit 0;;
+esac
 lock "$@" || exit 1
+if [ -d "$HS" ]; then
+ case "$1" in
+  hotspot-save|dns-save|dns-policy-save|dns-configure|options-save|routing-save)
+   echo HS_STOP_FIRST; exit 1;;
+ esac
+fi
 routing_load "$BASE" || exit 1
 
 case "${1:-menu}" in
+ hs-start) hs_apply start;;
+ hs-save) hs_apply save;;
+ hs-stop) hs_release stop;;
+ hs-tick) hs_tick "$2";;
  hotspot-save) apply_policy hotspot_save;;
  app-save) apply_policy app_save;;
  install-engine) requirements && install_engine && migrate_default_dns;;
@@ -3039,7 +3379,7 @@ case "${1:-menu}" in
  stop) sh "$B/tool.sh" stop;;
  check) sh "$B/tool.sh" check;;
  url) web_start; printf 'http://127.0.0.1:8787/#'; cat "$B/web.token";;
- uninstall) sh "$B/tool.sh" stop || exit 1; if web_status; then kill "$p" || exit 1; fi; rm -rf "$B";;
+ uninstall) sh "$B/tool.sh" hs-stop || exit 1; sh "$B/tool.sh" stop || exit 1; if web_status; then kill "$p" || exit 1; fi; rm -rf "$B";;
  change) sh "$B/tool.sh" change;;
  menu) web_start; echo '1 Start | 2 Stop | 3 Check | 4 Web only'; read -r choice; case "$choice" in 1) sh "$B/tool.sh" start;; 2) sh "$B/tool.sh" stop;; 3) sh "$B/tool.sh" check;; 4) echo 'Open your saved private URL';; *) exit 1;; esac;;
  *) echo 'Usage: launch.sh [web|start|stop|check|menu]'; exit 1;;

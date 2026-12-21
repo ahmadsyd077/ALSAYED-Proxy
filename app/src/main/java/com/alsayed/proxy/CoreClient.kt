@@ -14,7 +14,7 @@ data class CoreReply(val ok: Boolean, val output: String)
 class CoreClient(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val base = "/data/adb/alsayed-proxy"
-    private val installerDigest = "d9187fc5e94df06060a48194c91e9b27501810326c25476ba18858ae7b01da4e"
+    private val installerDigest = "a8232e2f788b63a0ea6572136501bc6e06110c2eba9f43829ae59d2c6aee766c"
 
     fun execute(command: String, stdin: String? = null, seconds: Long = 90, maxOutput: Int = 24000,
                 onReady: (() -> Unit)? = null, callback: (CoreReply) -> Unit) {
@@ -71,17 +71,10 @@ class CoreClient(private val context: Context) {
         execute(command, callback = done)
     }
 
-    fun hotspotMode(done: (CoreReply) -> Unit) {
-        execute("cat '$base/hotspot-mode' 2>/dev/null || echo direct", callback = done)
-    }
-
-    fun setHotspot(mode: String, done: (CoreReply) -> Unit) {
-        if (mode != "direct" && mode != "proxy") {
-            done(CoreReply(false, "Invalid hotspot mode"))
-            return
-        }
-        execute("printf '" + mode + "\\n' | sh '$base/tool.sh' hotspot-save",
-            seconds = 120, callback = done)
+    fun tether(verb: String, payload: String? = null, done: (CoreReply) -> Unit) {
+        require(verb in listOf("read", "start", "save", "stop"))
+        execute("sh '$base/tool.sh' hs-$verb", stdin = payload,
+            seconds = if (verb == "start") 240 else 30, callback = done)
     }
 
     fun action(verb: String, done: (CoreReply) -> Unit) {

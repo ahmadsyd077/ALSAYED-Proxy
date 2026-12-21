@@ -28,7 +28,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - name: Verify bundled core installer
         run: |
-          echo "d9187fc5e94df06060a48194c91e9b27501810326c25476ba18858ae7b01da4e  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
+          echo "a8232e2f788b63a0ea6572136501bc6e06110c2eba9f43829ae59d2c6aee766c  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
       - name: Validate core installer shell
         run: sh -n app/src/main/assets/alsayed-install-v4.2.3-arm64.sh
       - name: Validate profile bridge shell
@@ -59,6 +59,8 @@ jobs:
         run: |
           javac -d "$RUNNER_TEMP/rc-test" app/src/main/java/com/alsayed/proxy/RoutingList.java tests/RoutingListTest.java
           java -ea -cp "$RUNNER_TEMP/rc-test" com.alsayed.proxy.RoutingListTest
+      - name: Independent tether policy and DNS tests
+        run: sh tests/tether-test.sh
       - name: Build APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Upload APK

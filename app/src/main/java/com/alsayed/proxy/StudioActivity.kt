@@ -160,7 +160,16 @@ class StudioActivity : ComponentActivity() {
 
     private var status by mutableIntStateOf(R.string.testing)
     private var report by mutableStateOf("")
-    private var hotspotMode by mutableStateOf("Unknown")
+    private var hotspotState by mutableStateOf("loading")
+    private var hsDraft by mutableStateOf(mapOf("default" to "block"))
+    private var hsProtected by mutableStateOf(true)
+    private var hsDirty by mutableStateOf(false)
+    private var hsDown by mutableStateOf(setOf<String>())
+    private var hsClients by mutableStateOf(mapOf<String, String>())
+    private var hsBytes = emptyMap<String, Pair<Long, Long>>()
+    private var hsTime = 0L
+    private var hsLoading = false
+    private var hsRevision = 0
     private var entries by mutableStateOf<List<ProxyEntry>>(emptyList())
     private var form by mutableStateOf(false)
     private var editing by mutableStateOf<ProxyEntry?>(null)
@@ -391,25 +400,85 @@ class StudioActivity : ComponentActivity() {
     }
 
     private fun readHotspot() {
-        core.hotspotMode { result ->
-            if (result.ok) {
-                val mode = result.output.trim()
-                hotspotMode = if (mode == "proxy" || mode == "direct") mode else "Unknown"
+        if (hsLoading || isDestroyed) return
+        hsLoading = true
+        val revision = hsRevision
+        core.tether("read") { result ->
+            hsLoading = false
+            if (isDestroyed) return@tether
+            if (revision != hsRevision) {
+                if (!busy) readHotspot()
+                return@tether
             }
+            val lines = result.output.lines()
+            if (!result.ok || "HS_V1" !in lines) {
+                if (hotspotState == "loading" || hotspotState == "legacy") hotspotState = "legacy"
+                return@tether
+            }
+            hotspotState = when {
+                "HS_ON" in lines -> "on"
+                "HS_OFF" in lines -> "off"
+                "HS_CHANGED" in lines -> "changed"
+                else -> "repair"
+            }
+            val routes = mutableMapOf("default" to "block")
+            val clients = linkedMapOf<String, String>()
+            val counts = mutableMapOf<String, Pair<Long, Long>>()
+            val now = android.os.SystemClock.elapsedRealtime()
+            val elapsed = (now - hsTime).coerceAtLeast(1)
+            hsDown = lines.filter { it.startsWith("DOWN ") }.map { it.substringAfter(' ') }.toSet()
+            for (row in lines) {
+                val fields = row.split(' ')
+                if (fields.size == 3 && fields[0] == "RULE") {
+                    if (fields[1] in listOf("1","0")) {
+                        routes["default"] = fields[2]
+                        if (!hsDirty) hsProtected = fields[1] == "1"
+                    } else routes[fields[1]] = fields[2]
+                }
+                if (fields.size != 4 || fields[0] != "CLIENT") continue
+                val mac = fields[1]
+                val up = fields[2].toLongOrNull()
+                val down = fields[3].toLongOrNull()
+                clients[mac] = ""
+                if (up == null || down == null) continue
+                counts[mac] = up to down
+                val old = hsBytes[mac]
+                fun size(n: Long) = android.text.format.Formatter.formatShortFileSize(this, n)
+                val speed = if (old == null || elapsed > 15000 || up < old.first || down < old.second) ""
+                    else " · ↑ " + size((up-old.first)*1000/elapsed) + "/s ↓ " + size((down-old.second)*1000/elapsed) + "/s"
+                clients[mac] = "↑ " + size(up) + "  ↓ " + size(down) + speed
+            }
+            hsBytes = counts
+            hsTime = now
+            hsClients = clients
+            if (!hsDirty) hsDraft = routes
         }
     }
 
-    private fun changeHotspot(next: String) {
+    private fun setTether(verb: String) {
         if (busy) return
+        val payload = if (verb == "stop") null else buildString {
+            appendLine((if (hsProtected) "1 " else "0 ") + hsDraft.getValue("default"))
+            hsDraft.forEach { (mac, choice) -> if (mac != "default") appendLine("$mac $choice") }
+        }
         busy = true
-        clearSamples()
-        core.setHotspot(next) { result ->
+        hsRevision++
+        core.tether(verb, payload) { result ->
             busy = false
-            refresh()
             if (result.ok) {
-                readHotspot()
-                dialog = "Hotspot mode saved: " + next
-            } else dialog = "Hotspot update failed: " + result.output.take(1000)
+                if (verb != "stop") hsDirty = false
+                hsBytes = emptyMap()
+            } else {
+                dialog = getString(when {
+                    "HS_INTERFACE" in result.output -> R.string.hs_interface
+                    "HS_OFFLOAD" in result.output -> R.string.hs_offload
+                    "HS_LEGACY" in result.output -> R.string.hs_legacy
+                    "MISSING_PROFILE" in result.output -> R.string.hs_missing
+                    else -> R.string.hs_failure
+                })
+            }
+            hsRevision++
+            readHotspot()
         }
     }
 
@@ -714,13 +783,77 @@ class StudioActivity : ComponentActivity() {
                     Spacer(Modifier.width(10.dp))
                     Text(stringResource(R.string.hotspot_title), fontWeight = FontWeight.SemiBold, fontSize = 19.sp, color = White)
                 }
-                Text(stringResource(R.string.hotspot_legacy_note), color = Secondary, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { ask(getString(R.string.hotspot_change_warning)) { changeHotspot("direct") } }, enabled = installed && !busy, modifier = Modifier.weight(1f)) {
-                        Text((if (hotspotMode == "direct") "✓ " else "") + stringResource(R.string.direct))
+                var expanded by rememberSaveable { mutableStateOf(false) }
+                val managed = hotspotState in listOf("on", "changed", "repair")
+                val ready = hotspotState == "on" || hotspotState == "off"
+                val options = linkedMapOf("block" to stringResource(R.string.hs_block),
+                    "direct" to stringResource(R.string.direct))
+                entries.forEach { options[it.id] = it.name }
+                hsDraft.values.forEach { if (it !in options) options[it] = stringResource(R.string.hs_missing) }
+                LaunchedEffect(expanded, hotspotState) {
+                    while (expanded && ready) {
+                        kotlinx.coroutines.delay(5000)
+                        if (watchingHome && !busy) readHotspot()
                     }
-                    OutlinedButton(onClick = { ask(getString(R.string.hotspot_change_warning)) { changeHotspot("proxy") } }, enabled = installed && !busy, modifier = Modifier.weight(1f)) {
-                        Text((if (hotspotMode == "proxy") "✓ " else "") + stringResource(R.string.proxy))
+                }
+                Text(stringResource(when (hotspotState) {
+                    "on" -> R.string.hs_on
+                    "off" -> R.string.hs_off
+                    "changed" -> R.string.hs_changed
+                    "repair" -> R.string.hs_repair
+                    "legacy" -> R.string.net_update
+                    else -> R.string.hs_loading
+                }), color = if (hotspotState == "on") Blue else Secondary)
+                if (hsDown.isNotEmpty()) {
+                    Text(stringResource(if (hsProtected) R.string.hs_down else R.string.hs_fallback) +
+                        " " + hsDown.joinToString { options[it] ?: "?" }, color = Coral)
+                }
+                if (managed) {
+                    OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                        ask(getString(R.string.hs_stop_warn)) { setTether("stop") }
+                    }) { Text(stringResource(R.string.hs_stop)) }
+                }
+                if (ready) {
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
+                        expanded = !expanded
+                        if (expanded) readHotspot()
+                    }) {
+                        Text(stringResource(R.string.hs_manage) + " (" + hsClients.size + ") " + if (expanded) "▴" else "▾")
+                    }
+                }
+                if (expanded && ready) {
+                    Text(stringResource(R.string.hs_default), fontWeight = FontWeight.Bold)
+                    SettingsChoice(options, hsDraft.getValue("default"), !busy) {
+                        hsDraft = hsDraft + ("default" to it)
+                        hsDirty = true
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.hs_protect), Modifier.weight(1f))
+                        Switch(checked = hsProtected, enabled = !busy, onCheckedChange = { enabled ->
+                            if (enabled) { hsProtected = true; hsDirty = true }
+                            else ask(getString(R.string.hs_warn)) { hsProtected = false; hsDirty = true }
+                        })
+                    }
+                    Text(stringResource(R.string.hs_note), color = Secondary, fontSize = 12.sp)
+                    val clients = hsClients.keys + (hsDraft.keys - "default")
+                    if (clients.isEmpty()) Text(stringResource(R.string.hs_empty), color = Secondary)
+                    val clientOptions = linkedMapOf("inherit" to stringResource(R.string.hs_inherit)) + options
+                    for (mac in clients) key(mac) {
+                        Text(mac + if (mac in hsClients) "" else " · " + stringResource(R.string.hs_saved),
+                            fontWeight = FontWeight.SemiBold)
+                        hsClients[mac]?.takeIf { it.isNotBlank() }?.let { Text(it, color = Secondary, fontSize = 12.sp) }
+                        SettingsChoice(clientOptions, hsDraft[mac] ?: "inherit", !busy) { choice ->
+                            hsDraft = if (choice == "inherit") hsDraft - mac else hsDraft + (mac to choice)
+                            hsDirty = true
+                        }
+                    }
+                    if (hsDirty) Text(stringResource(R.string.hs_pending), color = Amber)
+                    if (!managed && hsDirty) {
+                        OutlinedButton(onClick = { setTether("save") }, enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.hs_save)) }
+                    }
+                    Button(onClick = { setTether("start") }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(if (managed) R.string.hs_apply else R.string.hs_start))
                     }
                 }
             }
@@ -858,6 +991,7 @@ class StudioActivity : ComponentActivity() {
             ActionCard(stringResource(R.string.setup_install), stringResource(R.string.setup_desc), Icons.Rounded.Security) {
                 ask(getString(R.string.setup_confirm)) { beginSetup() }
             }
+            if (hotspotState in listOf("on","changed","repair")) Text(stringResource(R.string.hs_stop_first), color = Amber)
             Text(stringResource(R.string.settings_network), color = Blue, fontWeight = FontWeight.SemiBold)
             NetworkOptionsCard()
             LanBypassCard()
@@ -1341,6 +1475,10 @@ class StudioActivity : ComponentActivity() {
 
     private fun beginSetup() {
         if (busy) return
+        if (hotspotState in listOf("on","changed","repair")) {
+            dialog = getString(R.string.hs_stop_first)
+            return
+        }
         setupVisible = true; setupRunning = true; setupSuccess = false; setupShowDetails = false; setupDetails = ""
         busy = true
         core.install { result ->
