@@ -133,64 +133,61 @@ read_dashboard() {
   '') echo 'HS_SOURCE disabled'; echo HS_END; return 0;;
   lo|.|..|-*|*[!A-Za-z0-9_.-]*) return 1;;
  esac
- if live=$(stations "$iface"); then
+ # The core's neighbour inventory is the proven build-78 source. Optional
+ # association data may refine it, but an empty driver dump cannot erase it.
+ core=$(printf '%s\n' "$snapshot" | awk '$1=="CLIENT" && NF==4 {print toupper($2)}' | sort -u)
+ live=$core
+ source=core
+ station=$(stations "$iface") || station=
+ if [ -n "$station" ]; then
+  live=$station
   source=station
- else
-  live=$(neighbours "$iface") || return 1
-  if printf '%s\n' "$live" | grep -qx FALLBACK; then
-   source=neighbor
-  elif [ -x "$BB" ] && "$BB" --list 2>/dev/null | grep -qx arping; then
-   source=arp
-  else
-   source=neighbor
-  fi
  fi
- # Consult Android when identities are missing or depend on the neighbour
- # cache. A count alone never identifies which device owns a saved route.
+
  total=unknown
- if [ "$HS_COMPARE" = 1 ] || [ "$source" != station ] || [ -z "$live" ]; then
+ if [ "$HS_COMPARE" = 1 ] || [ -z "$station" ]; then
   total=$(android_count "$iface")
  fi
- if [ "$HS_COMPARE" = 1 ]; then echo "HS_ANDROID $total"; fi
- case "$total" in
-  ''|*[!0-9]*) total=unknown;;
-  0) live=; source=android;;
-  *)
-   if [ "$source" = station ] && [ -z "$live" ]; then
-    # An empty driver response can coexist with an active Android AP.
-    # Do not fill missing slots with unverified cached addresses.
-    replies=$(neighbours "$iface") || replies=
-    live=$(printf '%s\n' "$replies" | awk '$1=="VERIFIED"{print $2}')
-    source=android
-   fi;;
- esac
- if [ "$total" != unknown ]; then echo "HS_TOTAL $total"; fi
+ case "$total" in ''|*[!0-9]*) total=unknown;; esac
+ [ "$HS_COMPARE" != 1 ] || echo "HS_ANDROID $total"
+ if [ "$total" = 0 ]; then
+  live=
+  source=android
+ elif [ -z "$station" ] && [ "$total" != unknown ]; then
+  known=$(printf '%s\n' "$core" | awk 'NF==1{n++}END{print n+0}')
+  if [ "$known" -gt "$total" ]; then
+   # Prune only when enough exact MAC replies identify every active client.
+   replies=$(neighbours "$iface") || replies=
+   confirmed=$(printf '%s\n' "$replies" | awk '$1=="VERIFIED"{print $2}' | sort -u)
+   count=$(printf '%s\n' "$confirmed" | awk 'NF==1{n++}END{print n+0}')
+   if [ "$count" -eq "$total" ]; then live=$confirmed; source=arp; fi
+  fi
+ elif [ -n "$station" ] && [ "$total" != unknown ]; then
+  count=$(printf '%s\n' "$station" | awk 'NF==1{n++}END{print n+0}')
+  known=$(printf '%s\n' "$core" | awk 'NF==1{n++}END{print n+0}')
+  if [ "$count" -lt "$total" ] && [ "$known" -eq "$total" ]; then
+   live=$core
+   source=core
+  fi
+ fi
+ if [ -z "$live" ] && [ "$total" != 0 ] && [ -z "$core" ]; then
+  replies=$(neighbours "$iface") || return 1
+  live=$(printf '%s\n' "$replies" | awk 'NF==1 && $1!="FALLBACK"{print $1} $1=="VERIFIED"{print $2}' | sort -u)
+  source=neighbor
+ fi
+ [ "$total" = unknown ] || echo "HS_TOTAL $total"
  echo "HS_SOURCE $source"
- # Join by MAC. The meter is optional and can outlive an association.
  {
   if printf '%s\n' "$snapshot" | grep -qx HS_ON; then
-   printf '%s\n' "$snapshot" | awk '$1=="CLIENT" && NF==4 {print "M",toupper($2),$3,$4}'
+   printf '%s\n' "$snapshot" | awk '$1=="CLIENT" && NF==4 && $3!="-" && $4!="-" {print "M",toupper($2),$3,$4}'
   fi
   printf '%s\n' "$live"
- } | awk -v total="$total" '
-  $1=="VERIFIED" {verified[$2]=1; $0=$2}
+ } | awk '
   $1=="M" {meter[$2]=$3 " " $4; next}
   NF==1 && length($1)==17 && $1~/^[0-9A-F][02468ACE]:/ && $1!="00:00:00:00:00:00" {
    if(split($1,m,":")!=6) next
    for(i=1;i<=6;i++) if(m[i]!~/^[0-9A-F][0-9A-F]$/) next
-   if(!seen[$1]++) ids[++count]=$1
-  }
-  END {
-   # Never guess a subset from a list larger than the reported AP count.
-   if(total!="unknown" && count>total+0) {
-    for(i=1;i<=count;i++) if(ids[i] in verified) confirmed++
-    if(confirmed>total+0) exit 0
-    onlyVerified=1
-   }
-   for(i=1;i<=count;i++) {
-    key=ids[i]
-    if(!onlyVerified || key in verified) print "CLIENT",key,(key in meter ? meter[key] : "- -")
-   }
+   if(!seen[$1]++) print "CLIENT",$1,($1 in meter ? meter[$1] : "- -")
   }' || return 1
  echo HS_END
 }
