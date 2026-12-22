@@ -37,7 +37,7 @@ if [ "$1" = --list ]; then echo arping; exit 0; fi
 [ "$*" = "arping -I wlan2 -f -c 2 -w 2 $9" ] || exit 2
 case "$9" in
  192.168.1.2) echo 'Unicast reply from 192.168.1.2 [02:00:00:00:00:0a] 1.03ms';;
- 192.168.1.3) echo 'Unicast reply from 192.168.1.3 [02:00:00:00:00:0d] 1.10ms';;
+ 192.168.1.3) if [ -f "$T/replyb" ]; then echo 'Unicast reply from 192.168.1.3 [02:00:00:00:00:0b] 1.10ms'; else echo 'Unicast reply from 192.168.1.3 [02:00:00:00:00:0d] 1.10ms'; fi;;
  *) echo 'Received 0 response(s)'; exit 1;;
 esac
 MOCK
@@ -72,7 +72,9 @@ echo "Station $b (on wlan2)" > "$T/stations"
 run 1
 grep -Fxq "CLIENT $b 10 99" "$T/result"
 : > "$T/stations"
-run 0
+run 3
+# Build 78 keeps these neighbours visible when this ROM exposes no stations.
+grep -Fxq "HS_SOURCE core" "$T/result"
 printf 'Station %s (on wlan2)\n' "$a" '02:00:00:00:00:0d' > "$T/stations"
 run 2
 grep -Fxq "CLIENT $a 120 230" "$T/result"
@@ -114,22 +116,26 @@ rm -r "$T/sys"
 echo 'PASS: bridged AP deduplicates a station across bands'
 rm "$T/stations"
 printf '192.168.1.2 lladdr %s STALE\n192.168.1.3 lladdr %s STALE\n192.168.1.4 lladdr %s REACHABLE\n' "$a" "$b" "$c" > "$T/neigh"
-run 1
+run 3
 grep -Fxq "CLIENT $a 120 230" "$T/result"
-echo 'PASS: idle neighbour confirmed, reassigned IP and disconnected cached neighbour excluded'
-grep -Fxq "HS_SOURCE arp" "$T/result"
+echo 'PASS: build-78 neighbour inventory survives missing station access'
+grep -Fxq "HS_SOURCE core" "$T/result"
 echo 'driver unavailable' > "$T/stations"
-run 1
+run 3
+grep -Fxq "HS_SOURCE core" "$T/result"
+touch "$T/replyb"
+run 2
 grep -Fxq "HS_SOURCE arp" "$T/result"
+rm "$T/replyb"
 rm "$T/stations"
 rm "$T/bin/busybox"
 printf '192.168.1.5 lladdr %s REACHABLE router\n192.168.1.6 lladdr %s FAILED\n' "$c" "$b" >> "$T/neigh"
-run 1
+run 3
 grep -Fxq "CLIENT $c - -" "$T/result"
 sed -i 's/HS_ON/HS_OFF/' "$T/snapshot"
 echo 'wlan2 - TetheredState' > "$T/links"
-run 1
-grep -Fxq "HS_SOURCE neighbor" "$T/result"
+run 3
+grep -Fxq "HS_SOURCE core" "$T/result"
 echo 'Tether state:' > "$T/links"
 run 0
 sed -i 's/HS_OFF/HS_CHANGED/' "$T/snapshot"
@@ -145,24 +151,33 @@ echo 'Dump timeout' > "$T/links"
 if sh -s < "$T/read" > "$T/result" || grep -q HS_END "$T/result"; then exit 1; fi
 echo 'wlan2 - TetheredState' > "$T/links"
 rm "$T/stations" "$T/neigh"
+run 3
+grep -Fxq "HS_SOURCE core" "$T/result"
+sed '/^CLIENT /d' "$T/snapshot" > "$T/empty"
+mv "$T/empty" "$T/snapshot"
 if sh -s < "$T/read" > "$T/result" || grep -q HS_END "$T/result"; then exit 1; fi
 echo 'PASS: USB and AP together, changed and repair states, failed reads distinct from zero'
+cat >> "$T/snapshot" <<EOF
+CLIENT $a 120 230
+CLIENT $b 10 99
+CLIENT $c - -
+EOF
 
 sed -i 's/HS_REPAIR/HS_ON/' "$T/snapshot"
 printf '192.168.1.4 lladdr %s REACHABLE\n' "$a" > "$T/neigh"
 : > "$T/stations"
-run 0
+run 3
 grep -Fxq "HS_TOTAL 2" "$T/result"
-grep -Fxq "HS_SOURCE android" "$T/result"
+grep -Fxq "HS_SOURCE core" "$T/result"
 rm "$T/stations"
 sed -i 's/size(): 2$/size(): 0/' "$T/wifi"
 run 0
 grep -Fxq "HS_TOTAL 0" "$T/result"
 sed -i 's/size(): 0$/size(): 1/' "$T/wifi"
-run 1
+run 3
 grep -Fxq "CLIENT $a 120 230" "$T/result"
 printf '192.168.1.5 lladdr %s REACHABLE\n' "$b" >> "$T/neigh"
-run 0
+run 3
 grep -Fxq "HS_TOTAL 1" "$T/result"
-echo 'PASS: Android total, unknown identities, disconnected cache and ambiguous addresses'
+echo 'PASS: Android count remains diagnostic when MAC identity is ambiguous'
 sh tests/hotspot-start-test.sh
