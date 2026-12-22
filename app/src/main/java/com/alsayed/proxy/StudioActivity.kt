@@ -639,6 +639,8 @@ class StudioActivity : ComponentActivity() {
                 // Failed inventory is not a disconnect. Keep the last snapshot
                 // read-only, and never show its rates as live measurements.
                 hsBytes = emptyMap()
+                hsClients = emptyMap()
+                hsTotal = 0
                 if (compare) {
                     hsComparison = getString(R.string.dashboard_unreadable)
                     hsCheck = "Hotspot ${BuildConfig.VERSION_NAME}\nstatus=incomplete\ncore=${"HS_V1" in lines}"
@@ -703,7 +705,7 @@ class StudioActivity : ComponentActivity() {
                 val androidCount = lines.firstOrNull { it.startsWith("HS_ANDROID ") }
                     ?.substringAfter(' ')?.toIntOrNull()?.takeIf { it >= 0 }
                 val source = lines.firstOrNull { it.startsWith("HS_SOURCE ") }?.substringAfter(' ')
-                    ?.takeIf { it in setOf("station", "arp", "neighbor", "android", "disabled") } ?: "unknown"
+                    ?.takeIf { it in setOf("softap") } ?: "unknown"
                 hsComparison = getString(R.string.hs_compare_result, hsTotal, androidCount?.toString() ?: "—")
                 // Allowlist only aggregate fields. Do not copy raw diagnostics.
                 hsCheck = listOf("Hotspot ${BuildConfig.VERSION_NAME}", "sdk=${android.os.Build.VERSION.SDK_INT}",

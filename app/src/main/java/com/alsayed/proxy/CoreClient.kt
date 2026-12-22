@@ -98,7 +98,9 @@ class CoreClient(private val context: Context) {
         require(verb in listOf("read", "inspect", "start", "save", "stop"))
         if (verb == "read" || verb == "inspect") {
             // Use the same live snapshot for the dashboard and its notification.
-            execute(if (verb == "inspect") "HS_COMPARE=1 sh -s" else "sh -s", stdin = hotspotReader, seconds = 30, maxOutput = 64000, callback = done)
+            val apk = "HS_APK=" + quoteShell(context.applicationInfo.sourceDir) + " "
+            execute(apk + if (verb == "inspect") "HS_COMPARE=1 sh -s" else "sh -s",
+                stdin = hotspotReader, seconds = 30, maxOutput = 64000, callback = done)
             return
         }
         val vpn = if (verb == "start" && payload?.lineSequence()?.any { it.endsWith(" vpn") } == true)
