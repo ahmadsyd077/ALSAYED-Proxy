@@ -151,8 +151,17 @@ echo 'Dump timeout' > "$T/links"
 if sh -s < "$T/read" > "$T/result" || grep -q HS_END "$T/result"; then exit 1; fi
 echo 'wlan2 - TetheredState' > "$T/links"
 rm "$T/stations" "$T/neigh"
+run 3
+grep -Fxq "HS_SOURCE core" "$T/result"
+sed '/^CLIENT /d' "$T/snapshot" > "$T/empty"
+mv "$T/empty" "$T/snapshot"
 if sh -s < "$T/read" > "$T/result" || grep -q HS_END "$T/result"; then exit 1; fi
 echo 'PASS: USB and AP together, changed and repair states, failed reads distinct from zero'
+cat >> "$T/snapshot" <<EOF
+CLIENT $a 120 230
+CLIENT $b 10 99
+CLIENT $c - -
+EOF
 
 sed -i 's/HS_REPAIR/HS_ON/' "$T/snapshot"
 printf '192.168.1.4 lladdr %s REACHABLE\n' "$a" > "$T/neigh"
