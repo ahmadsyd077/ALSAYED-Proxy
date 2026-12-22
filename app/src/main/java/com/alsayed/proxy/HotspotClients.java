@@ -18,6 +18,9 @@ public final class HotspotClients {
     private static volatile String stage = "context";
     private static String snapshot() throws Exception {
         if (Process.myUid() != 0) throw new SecurityException("Root required");
+        // app_process does not prepare Android's main looper for a standalone entry.
+        // ActivityThread and its handlers must be constructed on a prepared thread.
+        if (android.os.Looper.getMainLooper() == null) android.os.Looper.prepareMainLooper();
         Class<?> threadType = Class.forName("android.app.ActivityThread");
         Object thread = threadType.getMethod("systemMain").invoke(null);
         Context context = (Context) threadType.getMethod("getSystemContext").invoke(thread);
