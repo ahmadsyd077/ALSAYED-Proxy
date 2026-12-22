@@ -3,9 +3,6 @@ package com.alsayed.proxy;
 public final class ConsentStateTest {
     public static void main(String[] args) {
         int v = ConsentState.VERSION;
-        ConsentState legacy = new ConsentState(1, 100, true, 150);
-        assert !legacy.accepted() && !legacy.sharing && legacy.sharingChangedAt == 0;
-        assert !legacy.save(true, false, 200).sharing;
         ConsentState fresh = new ConsentState(0, 0, false, 0);
         assert !fresh.accepted() && !fresh.sharing;
         try {
