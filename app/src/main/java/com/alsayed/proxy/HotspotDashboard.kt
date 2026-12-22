@@ -196,7 +196,7 @@ private fun RouteSheet(target: String, selected: String?, choices: Map<String, S
 internal fun HotspotDashboard(
     state: String, vpnSupported: Boolean, profiles: List<ProxyEntry>, clients: Map<String, DeviceTraffic?>, total: Int,
     draft: Map<String, String>, protection: Boolean, appliedProtection: Boolean, down: Set<String>,
-    dirty: Boolean, busy: Boolean, stale: Boolean, onRoute: (String, String) -> Unit,
+    dirty: Boolean, busy: Boolean, stale: Boolean, inventoryUnavailable: Boolean, onRoute: (String, String) -> Unit,
     onProtect: (Boolean) -> Unit, onAction: (String) -> Unit, onUndo: () -> Unit,
     onSettings: () -> Unit, onRefresh: () -> Unit
 ) {
@@ -226,6 +226,9 @@ internal fun HotspotDashboard(
             item("status") { HotspotSummary(state, down.isNotEmpty() || stale) }
             if (stale) item("stale") {
                 Text(stringResource(R.string.dashboard_unreadable), color = cs.error)
+            }
+            if (inventoryUnavailable) item("clients_unavailable") {
+                Text(stringResource(R.string.hs_clients_unavailable), color = cs.error)
             }
             if ("vpn" in down) item("vpn_down") {
                 Text(stringResource(R.string.vpn_off), color = cs.error)
@@ -279,16 +282,16 @@ internal fun HotspotDashboard(
                             modifier = Modifier.weight(1f, fill = false))
                         Spacer(Modifier.width(9.dp))
                         Surface(shape = CircleShape, color = cs.primaryContainer) {
-                            Text(if (stale) "—" else total.toString(), Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            Text(if (stale || inventoryUnavailable) "—" else total.toString(), Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer)
                         }
                     }
                 }
-                if (!stale && total > current.size) item("unidentified") {
+                if (!stale && !inventoryUnavailable && total > current.size) item("unidentified") {
                     Text(stringResource(R.string.hs_unidentified, total - current.size),
                         style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                 }
-                if (!stale && total == 0) item("none") {
+                if (!stale && !inventoryUnavailable && total == 0) item("none") {
                     Surface(shape = panel, color = cs.surface, modifier = Modifier.fillMaxWidth(),
                         border = BorderStroke(1.dp, cs.outlineVariant)) {
                         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {

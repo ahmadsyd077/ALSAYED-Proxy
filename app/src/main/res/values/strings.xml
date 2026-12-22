@@ -366,4 +366,5 @@
     <string name="terms_share">I agree to share profiles</string>
     <string name="terms_choices">5. Your choices</string>
     <string name="terms_choices_body">You can use the app without sharing profiles. Choose Done to keep your selection or go back to discard changes. You can change your choice later in Settings under Terms of Use and Privacy Policy.</string>
+    <string name="hs_clients_unavailable">Could not read connected devices from Android. Hotspot routing remains available; tap Refresh to retry.</string>
 </resources>

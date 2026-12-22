@@ -17,6 +17,7 @@ MOCK
 cat > "$T/bin/app_process" <<'MOCK'
 #!/bin/sh
 [ "$1" = /system/bin ] && [ "$2" = com.alsayed.proxy.HotspotClients ] || exit 2
+[ ! -f "$T/fail" ] || { echo "SOFTAP_ERROR registration"; exit 1; }
 cat "$T/softap"
 MOCK
 for command in iw ip dumpsys busybox; do
@@ -68,10 +69,22 @@ grep -Fxq "CLIENT $c 50 50" "$T/result"
 sed -i s/HS_ON/HS_OFF/ "$T/core"
 run 2
 echo 'SOFTAP_V1' > "$T/softap"
-if sh -s < "$T/read" > "$T/result" && grep -q HS_END "$T/result"; then exit 1; fi
+sh -s < "$T/read" > "$T/result"
+grep -Fxq HS_CLIENTS_UNAVAILABLE "$T/result"
+grep -Fxq HS_END "$T/result"
+grep -Fxq 'HS_AP_ERROR invalid' "$T/result"
+! grep -q '^CLIENT ' "$T/result"
+grep -Fxq "RULE $a vpn" "$T/result"
 printf 'SOFTAP_V1\nMAC 00:00:00:00:00:00\nSOFTAP_END\n' > "$T/softap"
-if sh -s < "$T/read" > "$T/result" && grep -q HS_END "$T/result"; then exit 1; fi
-rm "$T/softap"
-if sh -s < "$T/read" > "$T/result" && grep -q HS_END "$T/result"; then exit 1; fi
+sh -s < "$T/read" > "$T/result"
+grep -Fxq HS_CLIENTS_UNAVAILABLE "$T/result"
+touch "$T/fail"
+sh -s < "$T/read" > "$T/result"
+grep -Fxq 'HS_AP_ERROR registration' "$T/result"
+grep -Fxq HS_CLIENTS_UNAVAILABLE "$T/result"
+rm "$T/fail" "$T/softap"
+sh -s < "$T/read" > "$T/result"
+grep -Fxq 'HS_AP_ERROR launch' "$T/result"
+grep -Fxq HS_CLIENTS_UNAVAILABLE "$T/result"
 echo 'PASS: callback snapshot, disconnect, zero, reconnect, saved policies, failure and no legacy discovery'
 sh tests/hotspot-start-test.sh

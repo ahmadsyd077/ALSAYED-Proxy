@@ -290,6 +290,7 @@ class StudioActivity : ComponentActivity() {
     private var hsSaved = mapOf("default" to "block")
     private var hsSavedProtection by mutableStateOf(true)
     private var hsStale by mutableStateOf(false)
+    private var hsClientUnavailable by mutableStateOf(false)
     private var vpnSupported by mutableStateOf(false)
     private var resumed by mutableStateOf(false)
     private var hsBytes = emptyMap<String, Pair<Long, Long>>()
@@ -641,6 +642,7 @@ class StudioActivity : ComponentActivity() {
                 hsBytes = emptyMap()
                 hsClients = emptyMap()
                 hsTotal = 0
+                hsClientUnavailable = false
                 if (compare) {
                     hsComparison = getString(R.string.dashboard_unreadable)
                     hsCheck = "Hotspot ${BuildConfig.VERSION_NAME}\nstatus=incomplete\ncore=${"HS_V1" in lines}"
@@ -661,6 +663,7 @@ class StudioActivity : ComponentActivity() {
                 uiPrefs.edit().putBoolean("hotspot_authorized", true).apply()
             vpnSupported = "HS_VPN_SUPPORTED" in lines
             hsStale = false
+            hsClientUnavailable = "HS_CLIENTS_UNAVAILABLE" in lines
             hotspotState = when {
                 "HS_ON" in lines -> "on"
                 "HS_OFF" in lines -> "off"
@@ -700,17 +703,20 @@ class StudioActivity : ComponentActivity() {
             hsBytes = counts
             hsTime = now
             hsClients = clients
-            hsTotal = HotspotNoticeService.deviceCount(lines).coerceAtLeast(clients.size)
+            hsTotal = if (hsClientUnavailable) 0 else HotspotNoticeService.deviceCount(lines).coerceAtLeast(clients.size)
             if (compare) {
                 val androidCount = lines.firstOrNull { it.startsWith("HS_ANDROID ") }
                     ?.substringAfter(' ')?.toIntOrNull()?.takeIf { it >= 0 }
                 val source = lines.firstOrNull { it.startsWith("HS_SOURCE ") }?.substringAfter(' ')
-                    ?.takeIf { it in setOf("softap") } ?: "unknown"
-                hsComparison = getString(R.string.hs_compare_result, hsTotal, androidCount?.toString() ?: "—")
+                    ?.takeIf { it in setOf("softap", "unavailable") } ?: "unknown"
+                hsComparison = if (hsClientUnavailable) getString(R.string.hs_clients_unavailable)
+                    else getString(R.string.hs_compare_result, hsTotal, androidCount?.toString() ?: "—")
+                val callbackError = lines.firstOrNull { it.startsWith("HS_AP_ERROR ") }
+                    ?.substringAfter(' ')?.takeIf { it in setOf("context", "wifi", "callback", "registration", "event", "cleanup", "launch", "invalid") } ?: "none"
                 // Allowlist only aggregate fields. Do not copy raw diagnostics.
                 hsCheck = listOf("Hotspot ${BuildConfig.VERSION_NAME}", "sdk=${android.os.Build.VERSION.SDK_INT}",
                     "mode=${if (vpnMode) "vpn" else "proxy"}", "routing=$hotspotState",
-                    "source=$source", "app=$hsTotal", "identified=${clients.size}", "android=${androidCount ?: "unknown"}",
+                    "source=$source", "callback=$callbackError", "app=${if (hsClientUnavailable) "unknown" else hsTotal}", "identified=${clients.size}", "android=${androidCount ?: "unknown"}",
                     "saved=${(routes.keys - "default" - clients.keys).size}").joinToString("\n")
             }
             hsSaved = routes
@@ -1273,7 +1279,7 @@ class StudioActivity : ComponentActivity() {
         HotspotDashboard(
             state = hotspotState, vpnSupported = vpnSupported, profiles = entries, clients = hsClients, total = hsTotal, draft = hsDraft,
             protection = hsProtected, appliedProtection = hsSavedProtection, down = hsDown,
-            dirty = hsDirty, busy = busy, stale = hsStale,
+            dirty = hsDirty, busy = busy, stale = hsStale, inventoryUnavailable = hsClientUnavailable,
             onRoute = { mac, value ->
                 hsDraft = if (value == "inherit") hsDraft - mac else hsDraft + (mac to value)
                 hsDirty = hsDraft != hsSaved || hsProtected != hsSavedProtection

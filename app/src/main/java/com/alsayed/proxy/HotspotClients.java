@@ -15,16 +15,19 @@ import java.util.concurrent.atomic.AtomicReference;
 /** One-shot, root-owned Soft AP client snapshot. Android's association callback is the
  * source of connected Wi-Fi clients; neighbour cache entries are never counted. */
 public final class HotspotClients {
+    private static volatile String stage = "context";
     private static String snapshot() throws Exception {
         if (Process.myUid() != 0) throw new SecurityException("Root required");
         Class<?> threadType = Class.forName("android.app.ActivityThread");
         Object thread = threadType.getMethod("systemMain").invoke(null);
         Context context = (Context) threadType.getMethod("getSystemContext").invoke(thread);
+        stage = "wifi";
         Object wifi = context.getSystemService(Context.WIFI_SERVICE);
         if (wifi == null) throw new IllegalStateException("No Wi-Fi manager");
         Class<?> callbackType = Class.forName("android.net.wifi.WifiManager$SoftApCallback");
         Method register = wifi.getClass().getMethod("registerSoftApCallback", Executor.class, callbackType);
         Method unregister = wifi.getClass().getMethod("unregisterSoftApCallback", callbackType);
+        stage = "callback";
         CountDownLatch received = new CountDownLatch(1);
         AtomicReference<LinkedHashSet<String>> connected = new AtomicReference<>();
         Object callback = Proxy.newProxyInstance(callbackType.getClassLoader(),
@@ -57,8 +60,10 @@ public final class HotspotClients {
                     }
                     return null;
                 });
+        stage = "registration";
         register.invoke(wifi, (Executor) Runnable::run, callback);
         try {
+            stage = "event";
             if (!received.await(4, TimeUnit.SECONDS)) throw new IllegalStateException("Soft AP callback timed out");
             // A disconnect may arrive immediately after the registration snapshot.
             Thread.sleep(80);
@@ -68,6 +73,7 @@ public final class HotspotClients {
             for (String mac : macs) out.append("MAC ").append(mac).append('\n');
             return out.append("SOFTAP_END\n").toString();
         } finally {
+            if (connected.get() != null) stage = "cleanup";
             unregister.invoke(wifi, callback);
         }
     }
@@ -79,7 +85,9 @@ public final class HotspotClients {
             System.out.flush();
             System.exit(0);
         } catch (Throwable unavailable) {
-            // Never turn a permission failure or missing callback into zero connected devices.
+            // Do not expose exception messages, MACs, or hotspot configuration in diagnostics.
+            System.out.println("SOFTAP_ERROR " + stage);
+            System.out.flush();
             System.exit(1);
         }
     }
