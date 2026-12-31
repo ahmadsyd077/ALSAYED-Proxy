@@ -94,6 +94,9 @@
     <string name="exit_routing_unknown">تحقّق من المحرك وقواعد التوجيه</string>
     <string name="exit_ready">جاهز للاتصال</string>
     <string name="exit_status_unknown">تعذّر التحقق من حالة الاتصال</string>
+    <string name="stop_cleanup_incomplete">تم اكتشاف بقايا من قواعد توجيه الهاتف. التنظيف غير مكتمل. لم تتغير قواعد الهوتسبوت المستقل.</string>
+    <string name="stop_cleanup_unverified">تعذّر التحقق من تنظيف قواعد توجيه الهاتف. لا يمكن تأكيد الفصل الكامل.</string>
+    <string name="stop_cleanup_legacy">انتهى أمر الفصل، لكن التحقق من التنظيف غير متاح في المحرك المثبّت. حدّث المحرك بعد الفصل.</string>
     <string name="exit_active">نشط</string>
     <string name="exit_checking">جارٍ فحص عنوان الخروج…</string>
     <string name="exit_retry">تعذّر معرفة عنوان الخروج · إعادة المحاولة</string>

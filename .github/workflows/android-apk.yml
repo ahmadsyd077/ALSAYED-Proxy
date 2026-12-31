@@ -28,12 +28,14 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - name: Verify bundled core installer
         run: |
-          echo "d743351b840b2fc487f8e3d74ce5678ed42aae26443039f5f063b43e6a7c5da3  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
+          echo "2b6e8abfc29e4c0d462a29089f578399fc2a2deec008dd7b0aab61d45ec467cc  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
       - name: Validate core installer shell
         run: sh -n app/src/main/assets/alsayed-install-v4.2.3-arm64.sh
       - name: Validate profile bridge shell
         run: |
           sh -n app/src/main/assets/profile-bridge.sh
+      - name: Phone stop cleanup verification fixtures
+        run: sh tests/phone-stop-audit-test.sh
       - name: Root status certainty regression tests
         run: |
           mkdir -p "$RUNNER_TEMP/root-status-test"

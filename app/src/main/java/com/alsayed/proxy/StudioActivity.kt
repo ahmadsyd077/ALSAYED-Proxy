@@ -559,12 +559,20 @@ class StudioActivity : ComponentActivity() {
         core.action(command) { r ->
             if (command == "start") ReconnectService.afterConnect()
             busy = false
+            val stopLines = if (command == "stop") r.output.lineSequence().map { it.trim() }.toList() else emptyList()
             if (r.ok) {
                 if (command == "check") report = r.output
                 after?.invoke()
+                if (command == "stop" && "STOP_CLEANUP_OK" !in stopLines)
+                    dialog = getString(R.string.stop_cleanup_legacy)
             } else {
                 if (command != "check") refresh()
-                dialog = if (command == "check") "Diagnostics failed: " + r.output.take(800) else r.output.take(1000)
+                dialog = when {
+                    stopLines.any { it.startsWith("STOP_CLEANUP_INCOMPLETE ") } -> getString(R.string.stop_cleanup_incomplete)
+                    stopLines.any { it.startsWith("STOP_CLEANUP_UNVERIFIED ") } -> getString(R.string.stop_cleanup_unverified)
+                    command == "check" -> "Diagnostics failed: " + r.output.take(800)
+                    else -> r.output.take(1000)
+                }
             }
         }
     }

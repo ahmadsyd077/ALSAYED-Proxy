@@ -94,6 +94,9 @@
     <string name="exit_routing_unknown">Check the engine and routing rules</string>
     <string name="exit_ready">Ready to connect</string>
     <string name="exit_status_unknown">Unable to check connection</string>
+    <string name="stop_cleanup_incomplete">Phone routing remnants were detected. Cleanup is incomplete. Independent hotspot routing has not been changed.</string>
+    <string name="stop_cleanup_unverified">Unable to verify phone routing cleanup. A complete stop cannot be confirmed.</string>
+    <string name="stop_cleanup_legacy">The stop command finished, but cleanup verification is not available in the installed core. Update the core after disconnecting.</string>
     <string name="exit_active">Active</string>
     <string name="exit_checking">Checking exit IP…</string>
     <string name="exit_retry">Exit IP unavailable · Retry</string>

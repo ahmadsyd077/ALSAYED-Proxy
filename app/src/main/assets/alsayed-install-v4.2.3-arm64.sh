@@ -1003,10 +1003,7 @@ guard_stop(){
 }
 
 stop(){
- [ -f "$BASE/active" ] || {
- echo 'Stopped'
- return 0
- }
+ [ -f "$BASE/active" ] || return 0
 
  bad=0
 
@@ -1063,7 +1060,6 @@ stop(){
  policy_cleanup || return 1
  hotspot_cleanup || return 1
  rm -f "$BASE/pid" "$BASE/active"
- echo 'Stopped; project rules removed.'
 }
 
 start(){
@@ -1275,9 +1271,93 @@ transition_start(){
   done
  done
 }
+# Read-only postcondition for the explicit phone stop, under the operation lock.
+# ASH_* and its separate routing table belong to the independent hotspot.
+phone_cleanup_verify(){
+ sc_bad=0
+ sc_unknown=0
+ if [ -e "$BASE/active" ] || [ -e "$BASE/transition" ] || [ -e "$BASE/pid" ]; then
+  echo STOP_CLEANUP_INCOMPLETE runtime
+  sc_bad=1
+ fi
+ sc_mark=$(printf '0x%x' "$MARK") || { echo STOP_CLEANUP_UNVERIFIED mark; return 1; }
+ for sc_spec in 'iptables mangle' 'iptables filter' 'ip6tables filter'; do
+  set -- $sc_spec
+  if sc_list=$("$1" -t "$2" -S 2>/dev/null); then
+   sc_flags=$(printf '%s\n' "$sc_list" | awk -v mark="$sc_mark" '
+    function norm(s){s=tolower(s); sub(/^0x0*/,"0x",s); return s}
+    $1=="-P" {policies++}
+    ($1=="-N" || $1=="-A") && $2~/^ASPT_[A-Z0-9_]+$/ {chains=1}
+    {
+     hitmark=drop=notlo=0
+     for(i=1;i<NF;i++){
+      if(($i=="-j" || $i=="-g") && $(i+1)~/^ASPT_[A-Z0-9_]+$/) chains=1
+      if($i=="--mark" && split($(i+1),a,"/")==2 && norm(a[1])==mark && norm(a[2])==mark) hitmark=1
+      if($i=="-j" && $(i+1)=="DROP") drop=1
+      if($i=="!" && $(i+1)=="-o" && $(i+2)=="lo") notlo=1
+     }
+     if($1=="-A" && $2=="POSTROUTING" && hitmark && drop && notlo) markdrop=1
+    }
+    END {
+     if(!policies) exit 1
+     if(chains) print "chains"
+     if(markdrop) print "mark-drop"
+    }') || { echo "STOP_CLEANUP_UNVERIFIED $1-$2"; sc_unknown=1; continue; }
+   for sc_flag in $sc_flags; do
+    echo "STOP_CLEANUP_INCOMPLETE $1-$2-$sc_flag"
+    sc_bad=1
+   done
+  else
+   echo "STOP_CLEANUP_UNVERIFIED $1-$2"
+   sc_unknown=1
+  fi
+ done
+ if sc_rules=$(ip -4 rule show 2>/dev/null); then
+  sc_hit=$(printf '%s\n' "$sc_rules" | awk -v mark="$sc_mark" -v table="$TABLE" '
+   function norm(s){s=tolower(s); sub(/^0x0*/,"0x",s); return s}
+   {
+    m=t=0
+    for(i=1;i<NF;i++){
+     if($i=="fwmark" && split($(i+1),a,"/")==2 && norm(a[1])==mark && norm(a[2])==mark) m=1
+     if(($i=="lookup" || $i=="table") && $(i+1)==table) t=1
+    }
+    if(m && t) found=1
+   }
+   END{if(found) print "yes"}') || { sc_hit=; echo STOP_CLEANUP_UNVERIFIED policy-rule; sc_unknown=1; }
+  if [ "$sc_hit" = yes ]; then echo STOP_CLEANUP_INCOMPLETE policy-rule; sc_bad=1; fi
+ else
+  echo STOP_CLEANUP_UNVERIFIED policy-rule
+  sc_unknown=1
+ fi
+ if sc_routes=$(ip -4 route show table all 2>/dev/null); then
+  sc_hit=$(printf '%s\n' "$sc_routes" | awk -v table="$TABLE" '
+   $1=="local" && ($2=="default" || $2=="0.0.0.0/0") {
+    lo=t=0
+    for(i=3;i<NF;i++){
+     if($i=="dev" && $(i+1)=="lo") lo=1
+     if($i=="table" && $(i+1)==table) t=1
+    }
+    if(lo && t) found=1
+   }
+   END{if(found) print "yes"}') || { sc_hit=; echo STOP_CLEANUP_UNVERIFIED local-route; sc_unknown=1; }
+  if [ "$sc_hit" = yes ]; then echo STOP_CLEANUP_INCOMPLETE local-route; sc_bad=1; fi
+ else
+  echo STOP_CLEANUP_UNVERIFIED local-route
+  sc_unknown=1
+ fi
+ [ "$sc_bad" = 0 ] && [ "$sc_unknown" = 0 ] || return 1
+}
 explicit_stop(){
- stop || return 1
- if [ -f "$BASE/transition" ]; then transition_stop || return 1; fi
+ sc_stop_failed=0
+ stop || sc_stop_failed=1
+ # Preserve the transition guard when the original cleanup failed.
+ if [ "$sc_stop_failed" = 0 ] && [ -f "$BASE/transition" ]; then
+  transition_stop || sc_stop_failed=1
+ fi
+ phone_cleanup_verify || return 1
+ [ "$sc_stop_failed" = 0 ] || return 1
+ echo STOP_CLEANUP_OK
+ echo 'Stopped; phone routing cleanup verified.'
 }
 
 switch_profile(){
