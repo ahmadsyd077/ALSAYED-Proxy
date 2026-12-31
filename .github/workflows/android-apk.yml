@@ -34,6 +34,11 @@ jobs:
       - name: Validate profile bridge shell
         run: |
           sh -n app/src/main/assets/profile-bridge.sh
+      - name: Root status certainty regression tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/root-status-test"
+          javac -d "$RUNNER_TEMP/root-status-test" app/src/main/java/com/alsayed/proxy/RootStatus.java tests/RootStatusTest.java
+          java -ea -cp "$RUNNER_TEMP/root-status-test" com.alsayed.proxy.RootStatusTest
       - name: Exit IP and session isolation tests
         run: sh tests/exit-probe-test.sh
       - name: P0 diagnostic fixture tests

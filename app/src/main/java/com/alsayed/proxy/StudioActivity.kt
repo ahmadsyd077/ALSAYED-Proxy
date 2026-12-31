@@ -139,7 +139,8 @@ class StudioActivity : ComponentActivity() {
     private lateinit var core: CoreClient
     private var tab by mutableIntStateOf(0)
     private var busy by mutableStateOf(false)
-    private var rootConnected by mutableStateOf(false)
+    private var rootStatus by mutableStateOf(RootStatus.initial())
+    private val rootStatusUnknown get() = !vpnMode && !rootStatus.known
     private var vpnMode = false
     private val vpnSettings by lazy { VpnSettings(this) }
     private var hotspotAccess by mutableStateOf(false)
@@ -161,7 +162,7 @@ class StudioActivity : ComponentActivity() {
 
     private val uiPrefs by lazy { getSharedPreferences("alsayed-ui", MODE_PRIVATE) }
     private val selectionKey = "shared_profile_id"
-    private val connected get() = if (vpnMode) PhoneVpnService.profile.isNotEmpty() else rootConnected
+    private val connected get() = if (vpnMode) PhoneVpnService.profile.isNotEmpty() else rootStatus.connected
     private val vpnProfiles by lazy { VpnProfiles(applicationContext) }
     private var pendingVpn = ""
     private val consent = registerForActivityResult(
@@ -574,10 +575,16 @@ class StudioActivity : ComponentActivity() {
         val request = ++statusRequest
         core.status { r ->
             if (request != statusRequest || isDestroyed) return@status
-            installed = !r.output.contains("CORE_MISSING")
-            // Preserve the ability to stop an interrupted or unhealthy route.
+            rootStatus = RootStatus.observe(rootStatus, r.ok, r.output)
+            installed = rootStatus.installed
+            if (!rootStatus.known) {
+                // An unreadable core is not a confirmed disconnect. Keep the last
+                // connection state, but never display an old exit sample as live.
+                status = R.string.exit_status_unknown
+                if (checkedSession != null || checkingExit || exitSample != null || exitFailed) clearSamples()
+                return@status
+            }
             val lines = r.output.lineSequence().map { it.trim() }.toSet()
-            rootConnected = r.ok && ("ACTIVE" in lines || "TRANSITION" in lines)
             val processReady = "ENGINE_RUNNING" in lines
             val hooksReady = "ROUTING_PRESENT" in lines
             val ready = connected && "TRANSITION" !in lines && processReady && hooksReady
@@ -836,6 +843,10 @@ class StudioActivity : ComponentActivity() {
 
     private fun actionProfile(verb: String, item: ProxyEntry) {
         if (busy) return
+        if (rootStatusUnknown && (verb == "connect" || verb == "delete")) {
+            dialog = getString(R.string.exit_status_unknown)
+            return
+        }
         busy = true
         if (verb == "connect" && !vpnMode && vpnSettings.pending) {
             vpnSettings.applyPending(core) { ok ->
@@ -1087,11 +1098,12 @@ class StudioActivity : ComponentActivity() {
                 refresh()
             }
         }
-        val sample = exitSample?.takeUnless { interrupted }
+        val sample = exitSample?.takeUnless { interrupted || rootStatusUnknown }
         val owner = entries.firstOrNull { it.id == sample?.profileId }
         val selected = entries.firstOrNull { it.id == chosenId }
         var choosing by remember { mutableStateOf(false) }
         val tint = when {
+            rootStatusUnknown -> Amber
             recovery == Recovery.FAILED -> Coral
             interrupted -> Amber
             sample != null || (vpnMode && PhoneVpnService.phase == "on") || (connected && recovery == Recovery.ONLINE) -> Blue
@@ -1116,6 +1128,7 @@ class StudioActivity : ComponentActivity() {
                                     vpnMode && PhoneVpnService.phase == "starting" -> R.string.rc_connecting
                                     vpnMode && PhoneVpnService.phase == "stopping" -> R.string.vpn_stopping
                                     vpnMode && connected -> R.string.vpn_running
+                                    rootStatusUnknown -> R.string.exit_status_unknown
                                     recovery == Recovery.CONNECTING -> recovery.label
                                     connected && recovery != Recovery.OFF && recovery != Recovery.UNAVAILABLE -> recovery.label
                                     sample != null -> R.string.exit_active
@@ -1153,17 +1166,18 @@ class StudioActivity : ComponentActivity() {
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        val signal by animateColorAsState(if (connected) tint else Blue, label = "Connection")
+                        val signal by animateColorAsState(if (connected || rootStatusUnknown) tint else Blue, label = "Connection")
                         Box(Modifier.size(134.dp).background(signal.copy(alpha = .07f), CircleShape)
                             .border(1.dp, signal.copy(alpha = .15f), CircleShape)
                             .padding(8.dp).clip(CircleShape).background(Layer)
                             .border(2.dp, signal.copy(alpha = .8f), CircleShape)
-                            .clickable(enabled = installed && !busy) {
+                            .clickable(enabled = (installed || rootStatusUnknown) && !busy) {
                                 when {
                                     connected -> ask(getString(R.string.confirm_stop)) {
                                         if (vpnMode) PhoneVpnService.disconnect(this@StudioActivity)
                                         else if (connected) operate("stop") { refresh() }
                                     }
+                                    rootStatusUnknown -> refresh()
                                     selected != null -> ask(getString(if (vpnMode) R.string.vpn_confirm else R.string.dashboard_use, selected.name)) {
                                         if (!connected && selected.id == chosenId) actionProfile("connect", selected)
                                     }
@@ -1173,9 +1187,13 @@ class StudioActivity : ComponentActivity() {
                             }, contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (busy) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 3.dp)
-                                else Icon(Icons.Rounded.PowerSettingsNew, null, tint = if (connected) tint else Blue, modifier = Modifier.size(38.dp))
+                                else Icon(Icons.Rounded.PowerSettingsNew, null, tint = if (connected || rootStatusUnknown) tint else Blue, modifier = Modifier.size(38.dp))
                                 Spacer(Modifier.height(6.dp))
-                                Text(stringResource(if (connected) R.string.disconnect else R.string.connect), color = White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text(stringResource(when {
+                                    connected -> R.string.disconnect
+                                    rootStatusUnknown -> R.string.dashboard_retry
+                                    else -> R.string.connect
+                                }), color = White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -1184,6 +1202,11 @@ class StudioActivity : ComponentActivity() {
                                 ?: stringResource(R.string.vpn_running), fontWeight = FontWeight.SemiBold, color = White)
                             vpnMode && PhoneVpnService.phase == "failed" -> Text(stringResource(R.string.vpn_failed),
                                 color = Coral, fontSize = 13.sp, textAlign = TextAlign.Center)
+                            rootStatusUnknown -> {
+                                if (connected) TextButton(onClick = { refresh() }, enabled = !busy) {
+                                    Text(stringResource(R.string.dashboard_retry))
+                                }
+                            }
                             interrupted && connected -> Text(stringResource(if (allowDirect) R.string.ks_enabled else R.string.rc_no_direct),
                                 color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center)
                             sample != null -> {
@@ -1203,7 +1226,7 @@ class StudioActivity : ComponentActivity() {
                         }
                         if (recovery == Recovery.UNAVAILABLE) Text(stringResource(R.string.rc_unavailable),
                             color = Coral, fontSize = 12.sp, textAlign = TextAlign.Center)
-                        if (!installed) Button(onClick = { beginSetup() }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 13.dp)) {
+                        if (!installed && !rootStatusUnknown) Button(onClick = { beginSetup() }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 13.dp)) {
                             Text(stringResource(R.string.setup_install))
                         }
                     }
@@ -1369,7 +1392,7 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun ProfileCard(item: ProxyEntry) {
-        val live = exitSample?.takeIf { connected && it.profileId == item.id }
+        val live = exitSample?.takeIf { !rootStatusUnknown && connected && it.profileId == item.id }
         val measured = live ?: measurements[item.id]
         var menu by remember { mutableStateOf(false) }
         val selected = chosenId == item.id
@@ -1414,7 +1437,7 @@ class StudioActivity : ComponentActivity() {
                                 leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                                 onClick = { menu = false; actionProfile("duplicate", item) })
                             DropdownMenuItem(text = { Text(stringResource(R.string.profile_delete), color = Coral) },
-                                enabled = !connected && !busy,
+                                enabled = !connected && !rootStatusUnknown && !busy,
                                 leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = Coral) },
                                 onClick = { menu = false; ask(getString(R.string.dashboard_delete, item.name)) {
                                     actionProfile("delete", item)
@@ -1761,7 +1784,7 @@ class StudioActivity : ComponentActivity() {
                 saved = result
             } else saved = "unknown"
         }) {
-            val enabled = !busy && !connected
+            val enabled = !busy && !connected && !rootStatusUnknown
             val next = "$port $table $mark"
             Text(stringResource(R.string.ro_help), color = Secondary, fontSize = 13.sp)
             OutlinedTextField(port, { if (it.length <= 5 && it.all { c -> c in '0'..'9' }) port = it },
@@ -1813,7 +1836,7 @@ class StudioActivity : ComponentActivity() {
             titles.forEachIndexed { index, title ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(title), Modifier.weight(1f), color = White)
-                    Switch(checked = flags[index] == '1', enabled = !busy && !connected,
+                    Switch(checked = flags[index] == '1', enabled = !busy && !connected && !rootStatusUnknown,
                         onCheckedChange = { checked ->
                             val next = flags.replaceRange(index, index + 1, if (checked) "1" else "0")
                             busy = true
@@ -1844,7 +1867,7 @@ class StudioActivity : ComponentActivity() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.settings_enable), Modifier.weight(1f), color = White,
                     fontWeight = FontWeight.Bold)
-                Switch(checked = mode == "on", enabled = supported && !connected && !busy,
+                Switch(checked = mode == "on", enabled = supported && !connected && !rootStatusUnknown && !busy,
                     onCheckedChange = { checked ->
                         val next = if (checked) "on" else "off"
                         busy = true
@@ -1870,7 +1893,7 @@ class StudioActivity : ComponentActivity() {
         var fake by remember { mutableStateOf(false) }
         var saved by remember { mutableStateOf("") }
         val rules = remember { mutableStateListOf<Pair<String, String>>() }
-        val enabled = !busy && !connected && installed
+        val enabled = !busy && !connected && !rootStatusUnknown && installed
         SettingsPanel(R.string.dp_title, "$tool dns-policy-read", saved, { saved = "" }, { reply ->
             val lines = reply.output.lines().dropWhile { it != "DNS_POLICY" }.drop(1)
             val data = lines.takeWhile { it != "END_POLICY" }
@@ -1946,7 +1969,7 @@ class StudioActivity : ComponentActivity() {
         var host by remember { mutableStateOf("") }
         var path by remember { mutableStateOf("/dns-query") }
         val ready = installed && saved.contains('|')
-        val enabled = ready && !connected && !busy
+        val enabled = ready && !connected && !rootStatusUnknown && !busy
         val secure = proto == "https" || proto == "tls"
         val defaultPort = when (proto) { "https" -> "443"; "tls" -> "853"; else -> "53" }
         val spec = if (provider == "custom") listOf(provider, proto, ip.trim(),
