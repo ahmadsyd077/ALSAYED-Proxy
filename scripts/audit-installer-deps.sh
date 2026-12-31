@@ -48,8 +48,7 @@ sing_asset() {
   curl --fail --location --retry 3 --silent --show-error "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/$name" -o "$name"
   check "$name" "$size" "$sha"
   local entry
-  entry=$(tar -tzf "$name" | grep -E '^[^/]+/sing-box
-)
+  entry=$(tar -tzf "$name" | grep -E '^[^/]+/sing-box$')
   test "$(printf '%s\n' "$entry" | wc -l)" = 1
   tar -xOzf "$name" "$entry" > "sing-box-$abi"
   elf "sing-box-$abi" "$class" "$machine"
