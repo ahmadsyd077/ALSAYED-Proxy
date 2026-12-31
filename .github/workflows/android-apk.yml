@@ -28,7 +28,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - name: Verify bundled core installer
         run: |
-          echo "1c6ed1689d60b55bed1228673465dfe7fa28cc6a8decfdb799b00c67853b94cf  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
+          echo "dc5051275e2a9441bbd87bcaa1f9efe3e0cebe5f9dec119353b3adefc0df7010  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
       - name: Validate core installer shell
         run: sh -n app/src/main/assets/alsayed-install-v4.2.3-arm64.sh
       - name: Installer platform compatibility fixtures
@@ -42,6 +42,12 @@ jobs:
           sh tests/installer-bootstrap-test.sh
           java -ea -cp "$RUNNER_TEMP/bootstrap-test" com.alsayed.proxy.InstallerBootstrapTest --download "$RUNNER_TEMP/bootstrap-upstream"
           sh tests/installer-bootstrap-test.sh "$RUNNER_TEMP/bootstrap-upstream"
+      - name: Read-only device compatibility fixtures
+        run: |
+          mkdir -p "$RUNNER_TEMP/compat-test"
+          javac -d "$RUNNER_TEMP/compat-test" app/src/main/java/com/alsayed/proxy/CompatibilityReport.java tests/CompatibilityReportTest.java
+          java -ea -cp "$RUNNER_TEMP/compat-test" com.alsayed.proxy.CompatibilityReportTest
+          sh tests/installer-device-compat-test.sh
       - name: Validate profile bridge shell
         run: |
           sh -n app/src/main/assets/profile-bridge.sh

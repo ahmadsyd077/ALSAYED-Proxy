@@ -15,8 +15,8 @@ Compatibility candidate: Android 8 (API 26) or later. The root installer selects
 
 ## First-time setup without aShell
 1. Install APK on a rooted compatible device.
-2. Open it, press **Install / update core from APK**, and approve Root.
-3. Wait until the installer completes. Do not update while the proxy is connected.
+2. Open it and press **Install / update core from APK**, or use **Settings → Device compatibility** for a separate read-only check.
+3. Approve Root for the check, review the requirements and continue only after the required checks pass. Wait until installation completes; do not update during a connection.
 4. Add your SOCKS5 profile using the existing local panel.
 5. Refresh status and test connect.
 

@@ -16,7 +16,7 @@ data class CoreReply(val ok: Boolean, val output: String)
 class CoreClient(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val base = "/data/adb/alsayed-proxy"
-    private val installerDigest = "1c6ed1689d60b55bed1228673465dfe7fa28cc6a8decfdb799b00c67853b94cf"
+    private val installerDigest = "dc5051275e2a9441bbd87bcaa1f9efe3e0cebe5f9dec119353b3adefc0df7010"
 
     fun execute(command: String, stdin: String? = null, seconds: Long = 90, maxOutput: Int = 24000,
                 onReady: (() -> Unit)? = null, callback: (CoreReply) -> Unit) {
@@ -150,6 +150,44 @@ class CoreClient(private val context: Context) {
             maxOutput = if (verb.startsWith("shared-")) 2_000_000 else 24000, callback = done)
     }
 
+    private fun verifiedInstaller(dir: File): File {
+        val file = File(dir, "verified.sh")
+        val digest = MessageDigest.getInstance("SHA-256")
+        context.assets.open("alsayed-install-v4.2.3-arm64.sh").use { src ->
+            file.outputStream().use { dst ->
+                val buffer = ByteArray(16384)
+                while (true) {
+                    val read = src.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                    dst.write(buffer, 0, read)
+                }
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        check(actual == installerDigest)
+        return file
+    }
+
+    // Explicit read-only check: never run the normal installer or download assets.
+    internal fun compatibility(done: (CompatibilityReport) -> Unit) {
+        thread {
+            var staging: File? = null
+            try {
+                val dir = Files.createTempDirectory(context.cacheDir.toPath(), "core-compat-").toFile()
+                staging = dir
+                val file = quoteShell(verifiedInstaller(dir).absolutePath)
+                execute("sh -n $file && sh $file --compat-check", seconds = 45, maxOutput = 8000) { reply ->
+                    runCatching { dir.deleteRecursively() }
+                    done(CompatibilityReport.parse(reply.ok, reply.output))
+                }
+            } catch (_: Exception) {
+                runCatching { staging?.deleteRecursively() }
+                handler.post { done(CompatibilityReport.unknown()) }
+            }
+        }
+    }
+
     private companion object {
         val installing = AtomicBoolean(false)
     }
@@ -164,21 +202,7 @@ class CoreClient(private val context: Context) {
             try {
                 val dir = Files.createTempDirectory(context.cacheDir.toPath(), "core-install-").toFile()
                 staging = dir
-                val file = File(dir, "verified.sh")
-                val digest = MessageDigest.getInstance("SHA-256")
-                context.assets.open("alsayed-install-v4.2.3-arm64.sh").use { src ->
-                    file.outputStream().use { dst ->
-                        val buffer = ByteArray(16384)
-                        while (true) {
-                            val read = src.read(buffer)
-                            if (read < 0) break
-                            digest.update(buffer, 0, read)
-                            dst.write(buffer, 0, read)
-                        }
-                    }
-                }
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                check(actual == installerDigest)
+                val file = verifiedInstaller(dir)
                 val prepared = quoteShell(file.absolutePath)
                 val guard = "[ ! -e '$base/active' ] && [ ! -e '$base/transition' ] || " +
                     "{ echo 'Disconnect first'; exit 2; }; "

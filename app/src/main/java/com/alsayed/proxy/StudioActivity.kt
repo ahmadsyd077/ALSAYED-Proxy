@@ -310,6 +310,10 @@ class StudioActivity : ComponentActivity() {
     private var refreshPanelNotice = false
     private var appearance by mutableStateOf("system")
     private val measurements = mutableStateMapOf<String, ExitSample>()
+    private var compatVisible by mutableStateOf(false)
+    private var compatRunning by mutableStateOf(false)
+    private var compatForInstall by mutableStateOf(false)
+    private var compatReport by mutableStateOf<CompatibilityReport?>(null)
     private var setupVisible by mutableStateOf(false)
     private var setupRunning by mutableStateOf(false)
     private var setupSuccess by mutableStateOf(false)
@@ -947,7 +951,7 @@ class StudioActivity : ComponentActivity() {
         val icons = listOf(Icons.Rounded.Home, Icons.Rounded.WifiTethering, Icons.Rounded.Settings)
         val pages = rememberSaveableStateHolder()
         var info by remember { mutableStateOf(false) }
-        BackHandler(enabled = tab != 0 && !info && !form && dialog.isBlank() && !setupVisible) { selectTab(0) }
+        BackHandler(enabled = tab != 0 && !info && !form && dialog.isBlank() && !setupVisible && !compatVisible) { selectTab(0) }
         Scaffold(
             containerColor = Midnight,
             topBar = {
@@ -1038,6 +1042,7 @@ class StudioActivity : ComponentActivity() {
                 confirmButton = { TextButton(onClick = { info = false }) { Text(stringResource(R.string.dashboard_ok)) } })
         }
 
+        CompatibilityDialog()
         SetupDialog()
         privateWebUrl?.let { url ->
             AlertDialog(
@@ -1561,6 +1566,8 @@ class StudioActivity : ComponentActivity() {
                         color = Secondary, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 10.dp))
                 }
             }
+            ActionCard(stringResource(R.string.compat_title), stringResource(R.string.compat_card_desc),
+                Icons.Rounded.HealthAndSafety) { startCompatibilityCheck(false) }
             val routing = remember(routingRevision) { vpnSettings.mode }
             val summary = if (vpnMode) stringResource(when (routing) {
                 "only" -> R.string.ar_only
@@ -2079,13 +2086,137 @@ class StudioActivity : ComponentActivity() {
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
     }
 
-    private fun beginSetup() {
-        if (busy) return
-        if (vpnMode && connected) { dialog = getString(R.string.mode_disconnect); return }
+    private fun setupAllowed(): Boolean {
+        if (busy) return false
+        if (vpnMode && connected) { dialog = getString(R.string.mode_disconnect); return false }
         if (hotspotState in listOf("on","changed","repair")) {
             dialog = getString(R.string.hs_stop_first)
-            return
+            return false
         }
+        return true
+    }
+
+    private fun beginSetup() {
+        if (!setupAllowed()) return
+        setupVisible = false
+        startCompatibilityCheck(true)
+    }
+
+    private fun startCompatibilityCheck(forInstall: Boolean) {
+        if (busy || compatRunning) return
+        compatForInstall = forInstall
+        compatReport = null
+        compatVisible = true
+        compatRunning = true
+        busy = true
+        core.compatibility { result ->
+            busy = false
+            compatRunning = false
+            if (!isDestroyed && !isFinishing) compatReport = result
+        }
+    }
+
+    @Composable
+    private fun CompatRow(title: String, value: String, tint: Color, hint: String? = null) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(value, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            }
+            if (hint != null) Text(hint, color = Secondary, fontSize = 12.sp, lineHeight = 17.sp,
+                modifier = Modifier.padding(top = 3.dp))
+        }
+    }
+
+    @Composable
+    private fun CompatibilityDialog() {
+        if (!compatVisible) return
+        val result = compatReport
+        AlertDialog(onDismissRequest = { if (!compatRunning) compatVisible = false },
+            title = { Text(stringResource(R.string.compat_title)) },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(stringResource(R.string.compat_android, Build.VERSION.SDK_INT), color = Secondary, fontSize = 13.sp)
+                    if (compatRunning) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(stringResource(R.string.compat_checking), color = Secondary, fontSize = 13.sp)
+                    } else if (result != null) {
+                        val ready = result.canInstall()
+                        Text(stringResource(if (ready) R.string.compat_ready_summary
+                            else if (result.hasBlocker()) R.string.compat_block_summary else R.string.compat_unknown_summary),
+                            color = if (ready) Blue else Amber, fontWeight = FontWeight.SemiBold)
+                        val rows = listOf(
+                            Triple("ROOT", R.string.compat_root, R.string.compat_root_hint),
+                            Triple("PLATFORM", R.string.compat_platform, R.string.compat_platform_hint),
+                            Triple("NF4", R.string.compat_nf4, R.string.compat_nf_hint),
+                            Triple("NF6", R.string.compat_nf6, R.string.compat_nf_hint),
+                            Triple("TPROXY", R.string.compat_tproxy, R.string.compat_tproxy_hint),
+                            Triple("TOOLS", R.string.compat_tools, R.string.compat_tools_hint),
+                            Triple("ROUTING", R.string.compat_routing, R.string.compat_routing_hint),
+                            Triple("IDLE", R.string.compat_idle, R.string.compat_idle_hint)
+                        )
+                        for ((key, label, hint) in rows) {
+                            val state = result.status(key)
+                            val value = when (state) {
+                                CompatibilityReport.Status.OK -> if (key == "PLATFORM") result.abi
+                                    else stringResource(R.string.compat_pass)
+                                CompatibilityReport.Status.FAIL -> stringResource(R.string.compat_blocked)
+                                else -> stringResource(R.string.compat_unknown)
+                            }
+                            CompatRow(stringResource(label), value,
+                                when (state) {
+                                    CompatibilityReport.Status.OK -> Blue
+                                    CompatibilityReport.Status.FAIL -> Coral
+                                    else -> Amber
+                                },
+                                if (state != CompatibilityReport.Status.OK) stringResource(hint)
+                                else if (key == "TPROXY") stringResource(R.string.compat_tproxy_limit) else null)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                        CompatRow(stringResource(R.string.compat_bootstrap), when (result.bootstrap) {
+                            CompatibilityReport.Bootstrap.READY -> stringResource(R.string.compat_reuse)
+                            CompatibilityReport.Bootstrap.DOWNLOAD -> stringResource(R.string.compat_download)
+                            else -> stringResource(R.string.compat_unknown)
+                        }, if (result.bootstrap == CompatibilityReport.Bootstrap.READY) Blue else Amber,
+                            if (result.bootstrap == CompatibilityReport.Bootstrap.DOWNLOAD)
+                                stringResource(R.string.compat_download_hint) else null)
+                        CompatRow(stringResource(R.string.compat_engine), when (result.engine) {
+                            CompatibilityReport.Engine.FOUND -> stringResource(R.string.compat_engine_found)
+                            CompatibilityReport.Engine.MISSING -> stringResource(R.string.compat_engine_missing)
+                            else -> stringResource(R.string.compat_unknown)
+                        }, Secondary)
+                        Text(stringResource(R.string.compat_limits), color = Secondary, fontSize = 12.sp, lineHeight = 17.sp)
+                        TextButton(onClick = { copySensitive("SDK=" + Build.VERSION.SDK_INT + "\n" + result.reportText()) }) {
+                            Text(stringResource(R.string.compat_copy))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (!compatRunning) TextButton(onClick = {
+                    if (compatForInstall && result?.canInstall() == true) {
+                        compatVisible = false
+                        performSetup()
+                    } else if (compatForInstall) {
+                        startCompatibilityCheck(true)
+                    } else compatVisible = false
+                }) {
+                    Text(stringResource(if (compatForInstall && result?.canInstall() == true) R.string.compat_continue
+                        else if (compatForInstall) R.string.retry else R.string.done))
+                }
+            },
+            dismissButton = {
+                if (!compatRunning) TextButton(onClick = {
+                    if (compatForInstall) compatVisible = false else startCompatibilityCheck(false)
+                }) { Text(stringResource(if (compatForInstall) R.string.cancel else R.string.retry)) }
+            }
+        )
+    }
+
+    private fun performSetup() {
+        if (!setupAllowed()) return
         setupVisible = true; setupRunning = true; setupSuccess = false; setupShowDetails = false; setupDetails = ""
         busy = true
         core.install { result ->

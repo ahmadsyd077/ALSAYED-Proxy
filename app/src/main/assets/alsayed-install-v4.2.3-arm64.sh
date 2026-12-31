@@ -4,7 +4,10 @@ umask 077
 export PATH=/data/adb/ksu/bin:/system/bin:/system/xbin
 B=/data/adb/alsayed-proxy
 BB=$B/bin/busybox
-[ "$(id -u)" = 0 ] || { echo 'Root required'; exit 1; }
+root_uid=$(id -u 2>/dev/null) || root_uid=
+if [ "${1:-}" != --compat-check ]; then
+ [ "$root_uid" = 0 ] || { echo 'Root required'; exit 1; }
+fi
 # ALSAYED Proxy Manager v4.2.3 v7 compatibility candidate (Google DNS)
 # Reuse an existing project directory instead of refusing installation.
 # Keep existing user data; replace only installer-managed files below.
@@ -32,7 +35,12 @@ finish_install(){
  exit "$rc"
 }
 trap finish_install EXIT
-if [ -d "$B/tether-run" ] || [ -f "$B/active" ] || [ -f "$B/transition" ]; then echo "Stop the current connection before updating"; exit 1; fi
+install_idle(){
+ [ ! -d "$B/tether-run" ] && [ ! -f "$B/active" ] && [ ! -f "$B/transition" ]
+}
+if [ "${1:-}" != --compat-check ]; then
+ install_idle || { echo "Stop the current connection before updating"; exit 1; }
+fi
 # Select only a native ABI advertised by Android and compatible with the kernel.
 # Kept identical in the installer and the generated engine tool.
 select_platform(){
@@ -59,20 +67,44 @@ select_platform(){
   *) echo 'No supported native Android ABI matches the kernel' >&2; return 1;;
  esac
 }
-SDK=$(getprop ro.build.version.sdk)
-PRIMARY_ABI=$(getprop ro.product.cpu.abi)
-ABIS=$(getprop ro.product.cpu.abilist)
-KERNEL=$(uname -m)
-select_platform "$SDK" "$PRIMARY_ABI" "$ABIS" "$KERNEL" || exit 1
-printf 'Android SDK: %s; native ABI: %s; kernel: %s\n' "$SDK" "$ABI" "$KERNEL"
-iptables -t mangle -S >/dev/null && iptables -t filter -S >/dev/null && ip6tables -t filter -S >/dev/null || { echo 'Required netfilter tables unavailable'; exit 1; }
-iptables -t mangle -j TPROXY --help >/dev/null 2>&1 || { echo 'TPROXY userspace support unavailable'; exit 1; }
+read_platform(){
+ SDK=$(getprop ro.build.version.sdk 2>/dev/null) || SDK=
+ PRIMARY_ABI=$(getprop ro.product.cpu.abi 2>/dev/null) || PRIMARY_ABI=
+ ABIS=$(getprop ro.product.cpu.abilist 2>/dev/null) || ABIS=
+ KERNEL=$(uname -m 2>/dev/null) || KERNEL=
+ select_platform "$SDK" "$PRIMARY_ABI" "$ABIS" "$KERNEL"
+}
+netfilter4_ok(){
+ iptables -t mangle -S >/dev/null && iptables -t filter -S >/dev/null
+}
+netfilter6_ok(){
+ ip6tables -t filter -S >/dev/null
+}
+tproxy_help_ok(){
+ iptables -t mangle -j TPROXY --help >/dev/null 2>&1
+}
+tools_available(){
+ (
+  PATH="$B/bin:$PATH"
+  for cmd in ip iptables ip6tables awk grep sed tar sha256sum nohup timeout readlink; do
+   command -v "$cmd" >/dev/null 2>&1 || exit 1
+  done
+ )
+}
+routing_readable(){
+ (
+  PATH="$B/bin:$PATH"
+  ip -4 rule show >/dev/null && ip -4 route show table main >/dev/null
+ )
+}
 # Private curl bootstrap; never overwrite root manager tools.
-KBB=
-for c in "$BB" /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox /data/adb/apatch/bin/busybox /system/bin/busybox /system/xbin/busybox; do
- [ -x "$c" ] && "$c" --list >/dev/null 2>&1 || continue
- KBB=$c; break
-done
+discover_busybox(){
+ KBB=
+ for c in "$BB" /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox /data/adb/apatch/bin/busybox /system/bin/busybox /system/xbin/busybox; do
+  [ -x "$c" ] && "$c" --list >/dev/null 2>&1 || continue
+  KBB=$c; break
+ done
+}
 curl_usable(){
  [ -x "$1" ] || return 1
  # Pin the tested release; older curl builds (including 8.8.0-DEV) are not reused.
@@ -130,6 +162,48 @@ validate_bootstrap_stage(){
  curl_usable "$1/curl" || { echo 'Bootstrap curl is not usable'; return 1; }
 }
 
+# A structured, read-only diagnostic. Never create profiles, write routing rules,
+# download dependencies or run the engine. A TPROXY help result is not a kernel test.
+compatibility_report(){
+ r_root=UNKNOWN; r_platform=UNKNOWN; r_abi=UNKNOWN
+ r_nf4=UNKNOWN; r_nf6=UNKNOWN; r_tproxy=UNKNOWN; r_tools=UNKNOWN
+ r_routing=UNKNOWN; r_idle=UNKNOWN; r_bootstrap=UNKNOWN; r_engine=UNKNOWN
+ if [ "$root_uid" = 0 ]; then
+  r_root=OK
+  if read_platform >/dev/null 2>&1; then
+   r_platform=OK; r_abi=$ABI
+   discover_busybox
+   plan=$(bootstrap_plan)
+   case "$plan" in BOOTSTRAP_READY) r_bootstrap=READY;; BOOTSTRAP_REQUIRED=*) r_bootstrap=DOWNLOAD;; esac
+  else
+   case "$SDK" in ''|*[!0-9]*) :;; *)
+    if [ -n "$KERNEL" ] && { [ -n "$ABIS" ] || [ -n "$PRIMARY_ABI" ]; }; then r_platform=FAIL; fi;;
+   esac
+  fi
+  if netfilter4_ok 2>/dev/null; then r_nf4=OK; else r_nf4=FAIL; fi
+  if netfilter6_ok 2>/dev/null; then r_nf6=OK; else r_nf6=FAIL; fi
+  if tproxy_help_ok; then r_tproxy=OK; else r_tproxy=FAIL; fi
+  if tools_available; then r_tools=OK; else r_tools=FAIL; fi
+  if routing_readable 2>/dev/null; then r_routing=OK; fi
+  if install_idle; then r_idle=OK; else r_idle=FAIL; fi
+  if [ -x "$B/sing-box" ]; then r_engine=FOUND; else r_engine=MISSING; fi
+ else
+  case "$root_uid" in ''|*[!0-9]*) :;; *) r_root=FAIL;; esac
+ fi
+ printf 'COMPAT|%s|%s\n' BEGIN 1 ROOT "$r_root" PLATFORM "$r_platform" ABI "$r_abi" \
+  NF4 "$r_nf4" NF6 "$r_nf6" TPROXY "$r_tproxy" TOOLS "$r_tools" ROUTING "$r_routing" \
+  IDLE "$r_idle" BOOTSTRAP "$r_bootstrap" ENGINE "$r_engine" END 1
+}
+if [ "${1:-}" = --compat-check ]; then
+ compatibility_report
+ exit 0
+fi
+# Original installation gates, rechecked after the diagnostic/confirmation.
+read_platform || exit 1
+printf 'Android SDK: %s; native ABI: %s; kernel: %s\n' "$SDK" "$ABI" "$KERNEL"
+netfilter4_ok && netfilter6_ok || { echo 'Required netfilter tables unavailable'; exit 1; }
+tproxy_help_ok || { echo 'TPROXY userspace support unavailable'; exit 1; }
+discover_busybox
 bootstrap_specs || exit 1
 if [ "${1:-}" = --bootstrap-check ]; then
  bootstrap_plan
