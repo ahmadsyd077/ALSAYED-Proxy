@@ -1,0 +1,30 @@
+name: Unified core validation (no APK)
+
+on:
+  push:
+    branches: ["verify/unified-core-002"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host config tests
+        run: python3 tests/test_unified_root_config.py -v
+      - name: Fetch official verified Linux core 1.14.9
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/sing-box-1.14.9-linux-amd64.tar.gz"
+          curl -fL --retry 2 --connect-timeout 10 --max-time 120 \
+            "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64.tar.gz" -o "$archive"
+          printf '%s  %s\n' "24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" sing-box-1.14.9-linux-amd64/sing-box
+          "$RUNNER_TEMP/sing-box-1.14.9-linux-amd64/sing-box" version
+      - name: Validate TPROXY schema and run loopback isolation fixtures
+        run: python3 tests/unified_core_integration.py "$RUNNER_TEMP/sing-box-1.14.9-linux-amd64/sing-box"
