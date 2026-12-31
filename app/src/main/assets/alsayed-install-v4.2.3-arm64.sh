@@ -11,9 +11,14 @@ BB=$B/bin/busybox
 BACKUP=
 BACKUP_READY=0
 INSTALL_COMMITTED=0
+BOOTSTRAP_STAGE=
+cleanup_bootstrap(){
+ if [ -n "$BOOTSTRAP_STAGE" ]; then rm -rf "$BOOTSTRAP_STAGE" || :; fi
+}
 finish_install(){
  rc=$?
  trap - EXIT
+ cleanup_bootstrap
  if [ "$rc" -ne 0 ] && [ "$BACKUP_READY" = 1 ] && [ "$INSTALL_COMMITTED" != 1 ]; then
   echo "Installation failed (exit $rc); restoring the previous installation..."
   if rm -rf "$B" && mkdir -p -m 700 "$B" && cp -pR "$BACKUP/." "$B/" && chmod 700 "$B"; then
@@ -62,15 +67,6 @@ select_platform "$SDK" "$PRIMARY_ABI" "$ABIS" "$KERNEL" || exit 1
 printf 'Android SDK: %s; native ABI: %s; kernel: %s\n' "$SDK" "$ABI" "$KERNEL"
 iptables -t mangle -S >/dev/null && iptables -t filter -S >/dev/null && ip6tables -t filter -S >/dev/null || { echo 'Required netfilter tables unavailable'; exit 1; }
 iptables -t mangle -j TPROXY --help >/dev/null 2>&1 || { echo 'TPROXY userspace support unavailable'; exit 1; }
-if [ -f "$B/tool.sh" ]; then
- BACKUP=$(mktemp -d /data/adb/alsayed-backup.XXXXXX)
- chmod 700 "$BACKUP"
- cp -pR "$B/." "$BACKUP/"
- BACKUP_READY=1
- echo "Backup: $BACKUP"
-fi
-mkdir -p -m 700 "$B/bin"
-chmod 700 "$B" "$B/bin"
 # Private curl bootstrap; never overwrite root manager tools.
 KBB=
 for c in "$BB" /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox /data/adb/apatch/bin/busybox /system/bin/busybox /system/xbin/busybox; do
@@ -85,26 +81,87 @@ curl_usable(){
  "$1" --help all 2>/dev/null | grep -q -- '--socks5-hostname' || return 1
  return 0
 }
-if ! curl_usable "$B/bin/curl.real"; then
- candidate=
+bootstrap_specs(){
+ case "$ABI" in
+  arm64-v8a) arch=aarch64; expected_size=4364088; archive_digest=1ff775b469c890c308c60aa00ce4f1cd418540087ec505ddf3b918515b9c1fe0; binary_digest=da4d3e5d72771f45c864a72fb90c4bbd283339acd5a113a08066de74821c7da4; bb_digest=4d60ab3f5a59ebb2ca863f2f514e6924401b581e9b64f602665c008177626651;;
+  armeabi-v7a) arch=armv7; expected_size=3397444; archive_digest=2b52e0ebd995ae2d16f7a6536163b5cec3fe3e9f436bd4a44922a15b8b9e6bb5; binary_digest=0cbf6b126df4dfe153765ce9b8aed0a1d4021bf998f03bafc8633a06d765fc65; bb_digest=7edf6024ed2305dc7bc5d91bad6a8f0ebffbecdd41b8a861d0ced297a5ea1b6d;;
+  x86_64) arch=x86_64; expected_size=4263948; archive_digest=baedef270fcafd7aa5cbf45a53848ac50d8ad26478a205bc1eb5c0c79155b7a6; binary_digest=1163713151c5c50a9c0bca1dfc3d9a1789d84fd99177ef81c94fbc6a1b1a885c; bb_digest=060844b0769f7a50262854af027c4d6076a212d160a51309b53057cfb7122900;;
+  x86) arch=i686; expected_size=4278864; archive_digest=a10aef2fa5d32737bc4629fb8cb3b2230ae392dc2a3814335466d978d2dbc292; binary_digest=5e15776588568174de456c5b7a956031661f0884c2614f7d206d6cbc7df74ee5; bb_digest=52def0088cd6e55a6fec699e92c5952b4539f7fb68d7be847d8a82003ed21b7b;;
+  *) echo 'No verified bootstrap assets for ABI'; return 1;;
+ esac
+}
+bb_available(){
+ [ -n "$1" ] && [ -x "$1" ] || return 1
+ applets=$("$1" --list 2>/dev/null) || return 1
+ for applet in flock httpd nohup; do
+  printf '%s\n' "$applets" | grep -qx "$applet" || return 1
+ done
+}
+find_curl_candidate(){
+ if curl_usable "$B/bin/curl.real"; then printf '%s\n' "$B/bin/curl.real"; return 0; fi
  for c in /data/adb/ksu/bin/curl.real /data/adb/magisk/curl /data/adb/ap/bin/curl /data/adb/apatch/bin/curl /system/bin/curl /system/xbin/curl; do
   [ -x "$c" ] || continue
-  # Skip shell wrappers: copy only ELF binaries.
   [ "$(od -An -N4 -tx1 "$c" | tr -d ' \n')" = 7f454c46 ] || continue
   curl_usable "$c" || continue
-  candidate=$c; break
+  printf '%s\n' "$c"; return 0
  done
+ return 1
+}
+bootstrap_plan(){
+ if bb_available "$KBB" && find_curl_candidate >/dev/null; then
+  echo 'BOOTSTRAP_READY'
+ else
+  printf 'BOOTSTRAP_REQUIRED=%s\n' "$ABI"
+ fi
+}
+bootstrap_sha_ok(){
+ [ "$(sha256sum "$1" | awk '{print $1}')" = "$2" ]
+}
+validate_bootstrap_stage(){
+ # All bytes here have been copied into a root-only directory.
+ bootstrap_sha_ok "$1/busybox" "$bb_digest" || { echo 'Bootstrap BusyBox checksum mismatch'; return 1; }
+ [ "$(wc -c < "$1/curl.tar.xz" | tr -d ' ')" = "$expected_size" ] || { echo 'Bootstrap curl archive size mismatch'; return 1; }
+ bootstrap_sha_ok "$1/curl.tar.xz" "$archive_digest" || { echo 'Bootstrap curl archive checksum mismatch'; return 1; }
+ chmod 700 "$1/busybox" || return 1
+ bb_available "$1/busybox" || { echo 'Bootstrap BusyBox lacks required applets'; return 1; }
+ "$1/busybox" tar -xJOf "$1/curl.tar.xz" curl > "$1/curl" || return 1
+ bootstrap_sha_ok "$1/curl" "$binary_digest" || { echo 'Bootstrap curl binary checksum mismatch'; return 1; }
+ chmod 700 "$1/curl" || return 1
+ curl_usable "$1/curl" || { echo 'Bootstrap curl is not usable'; return 1; }
+}
+
+bootstrap_specs || exit 1
+if [ "${1:-}" = --bootstrap-check ]; then
+ bootstrap_plan
+ exit 0
+fi
+# App downloads only fixed upstream releases. Recheck copied bytes before any
+# execution or changes to the previous installation.
+if [ -n "${ALSAYED_BOOTSTRAP_DIR:-}" ]; then
+ BOOTSTRAP_STAGE=$(mktemp -d /data/adb/alsayed-bootstrap.XXXXXX)
+ chmod 700 "$BOOTSTRAP_STAGE"
+ cp "$ALSAYED_BOOTSTRAP_DIR/busybox" "$BOOTSTRAP_STAGE/busybox"
+ cp "$ALSAYED_BOOTSTRAP_DIR/curl.tar.xz" "$BOOTSTRAP_STAGE/curl.tar.xz"
+ validate_bootstrap_stage "$BOOTSTRAP_STAGE" || exit 1
+ echo 'App-provided bootstrap verified'
+fi
+if [ -f "$B/tool.sh" ]; then
+ BACKUP=$(mktemp -d /data/adb/alsayed-backup.XXXXXX)
+ chmod 700 "$BACKUP"
+ cp -pR "$B/." "$BACKUP/"
+ BACKUP_READY=1
+ echo "Backup: $BACKUP"
+fi
+mkdir -p -m 700 "$B/bin"
+chmod 700 "$B" "$B/bin"
+if ! curl_usable "$B/bin/curl.real"; then
+ candidate=$(find_curl_candidate) || candidate=
  if [ -n "$candidate" ]; then
   cp "$candidate" "$B/bin/curl.real.new"
+ elif [ -n "$BOOTSTRAP_STAGE" ]; then
+  cp "$BOOTSTRAP_STAGE/curl" "$B/bin/curl.real.new"
  else
   [ -n "$KBB" ] || { echo 'No bootstrap BusyBox or usable curl; install a trusted BusyBox or provide curl'; exit 1; }
-  case "$ABI" in
-   arm64-v8a) arch=aarch64; expected_size=4364088; archive_digest=1ff775b469c890c308c60aa00ce4f1cd418540087ec505ddf3b918515b9c1fe0; binary_digest=da4d3e5d72771f45c864a72fb90c4bbd283339acd5a113a08066de74821c7da4;;
-   armeabi-v7a) arch=armv7; expected_size=3397444; archive_digest=2b52e0ebd995ae2d16f7a6536163b5cec3fe3e9f436bd4a44922a15b8b9e6bb5; binary_digest=0cbf6b126df4dfe153765ce9b8aed0a1d4021bf998f03bafc8633a06d765fc65;;
-   x86_64) arch=x86_64; expected_size=4263948; archive_digest=baedef270fcafd7aa5cbf45a53848ac50d8ad26478a205bc1eb5c0c79155b7a6; binary_digest=1163713151c5c50a9c0bca1dfc3d9a1789d84fd99177ef81c94fbc6a1b1a885c;;
-   x86) arch=i686; expected_size=4278864; archive_digest=a10aef2fa5d32737bc4629fb8cb3b2230ae392dc2a3814335466d978d2dbc292; binary_digest=5e15776588568174de456c5b7a956031661f0884c2614f7d206d6cbc7df74ee5;;
-   *) echo 'No verified curl asset for ABI'; exit 1;;
-  esac
   (
    set -e
    d=$("$KBB" mktemp -d "$B/curl-download.XXXXXX")
@@ -217,19 +274,14 @@ compatible(){
 }
 if [ -n "$KBB" ] && compatible "$KBB"; then
  cp "$KBB" "$BB.new"
+elif [ -n "$BOOTSTRAP_STAGE" ]; then
+ cp "$BOOTSTRAP_STAGE/busybox" "$BB.new"
 else
  echo 'Downloading private BusyBox from pinned official Magisk v31.1 release...'
  for c in curl awk sha256sum; do command -v "$c" >/dev/null || { echo "Missing bootstrap tool: $c"; exit 1; }; done
  if ! command -v unzip >/dev/null && { [ -z "$KBB" ] || ! "$KBB" --list | grep -qx unzip; }; then
   echo 'Missing bootstrap tool: unzip'; exit 1
  fi
- case "$ABI" in
-  arm64-v8a) bb_digest=4d60ab3f5a59ebb2ca863f2f514e6924401b581e9b64f602665c008177626651;;
-  armeabi-v7a) bb_digest=7edf6024ed2305dc7bc5d91bad6a8f0ebffbecdd41b8a861d0ced297a5ea1b6d;;
-  x86_64) bb_digest=060844b0769f7a50262854af027c4d6076a212d160a51309b53057cfb7122900;;
-  x86) bb_digest=52def0088cd6e55a6fec699e92c5952b4539f7fb68d7be847d8a82003ed21b7b;;
-  *) echo 'No verified BusyBox asset for ABI'; exit 1;;
- esac
  (
   set -e
   d=$(mktemp -d "$B/busybox-download.XXXXXX")
@@ -3597,6 +3649,7 @@ fi
 sh "$B/tool.sh" install-engine
 sh "$B/launch.sh" web
 INSTALL_COMMITTED=1
+cleanup_bootstrap
 trap - EXIT
 printf '\nInstallation completed. Web server created/verified.\n'
 URL="http://127.0.0.1:8787/#$(cat "$B/web.token")"

@@ -28,11 +28,20 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - name: Verify bundled core installer
         run: |
-          echo "288791c36d720890cd9b4f94cc9a8f88ad97c9d9411cecaf45c97dc452034329  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
+          echo "1c6ed1689d60b55bed1228673465dfe7fa28cc6a8decfdb799b00c67853b94cf  app/src/main/assets/alsayed-install-v4.2.3-arm64.sh" | sha256sum -c -
       - name: Validate core installer shell
         run: sh -n app/src/main/assets/alsayed-install-v4.2.3-arm64.sh
       - name: Installer platform compatibility fixtures
         run: sh tests/installer-compat-test.sh
+      - name: Installer bootstrap integrity and HTTPS fixtures
+        timeout-minutes: 7
+        run: |
+          mkdir -p "$RUNNER_TEMP/bootstrap-test" "$RUNNER_TEMP/bootstrap-upstream"
+          javac -d "$RUNNER_TEMP/bootstrap-test" app/src/main/java/com/alsayed/proxy/InstallerBootstrap.java tests/InstallerBootstrapTest.java
+          java -ea -cp "$RUNNER_TEMP/bootstrap-test" com.alsayed.proxy.InstallerBootstrapTest
+          sh tests/installer-bootstrap-test.sh
+          java -ea -cp "$RUNNER_TEMP/bootstrap-test" com.alsayed.proxy.InstallerBootstrapTest --download "$RUNNER_TEMP/bootstrap-upstream"
+          sh tests/installer-bootstrap-test.sh "$RUNNER_TEMP/bootstrap-upstream"
       - name: Validate profile bridge shell
         run: |
           sh -n app/src/main/assets/profile-bridge.sh

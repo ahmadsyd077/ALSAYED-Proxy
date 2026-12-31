@@ -5,6 +5,8 @@ import android.os.Handler
 import android.os.Looper
 import java.io.File
 import java.security.MessageDigest
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -14,7 +16,7 @@ data class CoreReply(val ok: Boolean, val output: String)
 class CoreClient(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val base = "/data/adb/alsayed-proxy"
-    private val installerDigest = "288791c36d720890cd9b4f94cc9a8f88ad97c9d9411cecaf45c97dc452034329"
+    private val installerDigest = "1c6ed1689d60b55bed1228673465dfe7fa28cc6a8decfdb799b00c67853b94cf"
 
     fun execute(command: String, stdin: String? = null, seconds: Long = 90, maxOutput: Int = 24000,
                 onReady: (() -> Unit)? = null, callback: (CoreReply) -> Unit) {
@@ -148,10 +150,21 @@ class CoreClient(private val context: Context) {
             maxOutput = if (verb.startsWith("shared-")) 2_000_000 else 24000, callback = done)
     }
 
+    private companion object {
+        val installing = AtomicBoolean(false)
+    }
+
     fun install(done: (CoreReply) -> Unit) {
+        if (!installing.compareAndSet(false, true)) {
+            handler.post { done(CoreReply(false, "A core installation is already running.")) }
+            return
+        }
         thread {
-            val prepared = try {
-                val file = File(context.filesDir, "alsayed-core-verified.sh")
+            var staging: File? = null
+            try {
+                val dir = Files.createTempDirectory(context.cacheDir.toPath(), "core-install-").toFile()
+                staging = dir
+                val file = File(dir, "verified.sh")
                 val digest = MessageDigest.getInstance("SHA-256")
                 context.assets.open("alsayed-install-v4.2.3-arm64.sh").use { src ->
                     file.outputStream().use { dst ->
@@ -165,19 +178,39 @@ class CoreClient(private val context: Context) {
                     }
                 }
                 val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                if (actual != installerDigest) {
-                    file.delete()
-                    null
-                } else file.absolutePath
-            } catch (_: Exception) { null }
-            if (prepared == null) {
+                check(actual == installerDigest)
+                val prepared = quoteShell(file.absolutePath)
+                val guard = "[ ! -e '$base/active' ] && [ ! -e '$base/transition' ] || " +
+                    "{ echo 'Disconnect first'; exit 2; }; "
+                val finish: (CoreReply) -> Unit = { reply ->
+                    runCatching { dir.deleteRecursively() }
+                    installing.set(false)
+                    done(reply)
+                }
+                // Root and platform checks happen before any download or installation writes.
+                execute(guard + "sh -n $prepared && sh $prepared --bootstrap-check", seconds = 45) { preflight ->
+                    if (!preflight.ok) {
+                        finish(preflight)
+                    } else thread {
+                        try {
+                            val plan = InstallerBootstrap.plan(preflight.output)
+                            val prefix = if (plan == InstallerBootstrap.READY) "" else {
+                                InstallerBootstrap.prepare(dir, plan)
+                                "ALSAYED_BOOTSTRAP_DIR=" + quoteShell(dir.absolutePath) + " "
+                            }
+                            execute(guard + "sh -n $prepared && " + prefix +
+                                "ALSAYED_NO_BROWSER=1 sh $prepared", seconds = 900, callback = finish)
+                        } catch (_: Exception) {
+                            // Never output signed download URLs or platform exception details.
+                            handler.post { finish(CoreReply(false,
+                                "Bootstrap preparation failed. Check internet access and retry. Existing installation unchanged.")) }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                runCatching { staging?.deleteRecursively() }
+                installing.set(false)
                 handler.post { done(CoreReply(false, "Installer verification failed; setup blocked.")) }
-            } else {
-                val command = "F='" + prepared + "'; " +
-                    "[ ! -e '$base/active' ] && [ ! -e '$base/transition' ] || " +
-                    "{ echo 'Disconnect first'; exit 2; }; " +
-                    "sh -n \"\$F\" && ALSAYED_NO_BROWSER=1 sh \"\$F\""
-                execute(command, seconds = 900, callback = done)
             }
         }
     }

@@ -11,7 +11,7 @@ Native Android controller for the ALSAYED root TPROXY / sing-box core.
 - Independent phone VPNService mode where supported; root TPROXY remains available.
 
 ## Requirements
-Compatibility candidate: Android 8 (API 26) or later. The root installer selects a native ABI (arm64-v8a, armeabi-v7a, x86_64 or x86) advertised by Android and compatible with the kernel, and requires root plus working TPROXY/netfilter support. This is eligibility, not physical-device certification. Initial install still needs GitHub access and a usable bootstrap BusyBox or curl. Phone VPNService does not require root; hotspot features depend on Android and OEM capabilities. You must provide your own SOCKS5 profile.
+Compatibility candidate: Android 8 (API 26) or later. The root installer selects a native ABI (arm64-v8a, armeabi-v7a, x86_64 or x86) advertised by Android and compatible with the kernel, and requires root plus working TPROXY/netfilter support. This is eligibility, not physical-device certification. Initial install still needs GitHub access. If compatible BusyBox and curl are unavailable, the APK prepares verified copies using Android HTTPS; standalone shell installation still requires an existing bootstrap tool. Phone VPNService does not require root; hotspot features depend on Android and OEM capabilities. You must provide your own SOCKS5 profile.
 
 ## First-time setup without aShell
 1. Install APK on a rooted compatible device.
