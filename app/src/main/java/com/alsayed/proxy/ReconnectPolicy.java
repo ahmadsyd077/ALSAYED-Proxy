@@ -3,6 +3,18 @@ package com.alsayed.proxy;
 /** Main-thread state for a single opt-in monitoring session. */
 final class ReconnectPolicy {
     enum State { OFF, CONNECTING, CHECKING, ONLINE, WAITING, RETRYING, FAILED, UNAVAILABLE }
+    /** Remember only the validation bit of the current default Network.
+     * The initial callback and repeated, unchanged capabilities are not events. */
+    static final class ValidationWatch {
+        private Boolean last;
+        void clear() { last = null; }
+        boolean changed(boolean validated) {
+            boolean edge = last != null && last.booleanValue() != validated;
+            last = validated;
+            return edge;
+        }
+    }
+
     private static final int[] BACKOFF = {2, 5, 10, 20, 40, 60};
     private int failures;
     private boolean dead;

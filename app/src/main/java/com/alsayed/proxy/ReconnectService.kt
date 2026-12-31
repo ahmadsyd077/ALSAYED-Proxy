@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -132,6 +133,7 @@ class ReconnectService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val policy = ReconnectPolicy()
+    private val validation = ReconnectPolicy.ValidationWatch()
     private val core by lazy { CoreClient(applicationContext) }
     private val script by lazy { assets.open("reconnect.sh").bufferedReader().use { it.readText() } }
     private val network by lazy { getSystemService(ConnectivityManager::class.java) }
@@ -146,10 +148,27 @@ class ReconnectService : Service() {
     private val tick = Runnable { checkSession() }
     private val changes = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(n: Network) {
-            if (n != current) { current = n; reset() }
+            if (n != current) {
+                current = n
+                validation.clear()
+                reset()
+            }
         }
         override fun onLost(n: Network) {
-            if (n == current) { current = null; reset() }
+            if (n == current) {
+                current = null
+                validation.clear()
+                reset()
+            }
+        }
+        override fun onCapabilitiesChanged(n: Network, capabilities: NetworkCapabilities) {
+            // Internet validation can change without a new Network handle.
+            // Revoke an old probe permit and recheck, but never require
+            // Android validation for proxy traffic or restart a live engine.
+            if (n == current && validation.changed(
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))) {
+                reset()
+            }
         }
     }
 
@@ -174,6 +193,13 @@ class ReconnectService : Service() {
         if (!allowed(this)) { stopSelf(); return START_NOT_STICKY }
         instance = this
         current = network?.activeNetwork
+        validation.clear()
+        // Initial snapshot is a baseline, not an extra probe.
+        current?.let { n ->
+            network?.getNetworkCapabilities(n)?.let { caps ->
+                validation.changed(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+            }
+        }
         if (!subscribed) subscribed = try {
             network?.registerDefaultNetworkCallback(changes, handler) != null
         } catch (_: RuntimeException) { false }
@@ -248,6 +274,7 @@ class ReconnectService : Service() {
         if (running) { pending = true; return }
         if (!subscribed && current != network?.activeNetwork) {
             current = network?.activeNetwork
+            validation.clear()
             reset()
             return
         }

@@ -2,6 +2,16 @@ package com.alsayed.proxy;
 
 public class ReconnectPolicyTest {
     public static void main(String[] args) {
+        ReconnectPolicy.ValidationWatch validation = new ReconnectPolicy.ValidationWatch();
+        assert !validation.changed(false);
+        assert !validation.changed(false);
+        assert validation.changed(true);
+        assert !validation.changed(true);
+        assert validation.changed(false);
+        assert !validation.changed(false);
+        validation.clear();
+        assert !validation.changed(true); // First report on a different Network.
+        assert !validation.changed(true);
         ReconnectPolicy p = new ReconnectPolicy();
         assert p.mode() == null;
         p.recordFailure("1:2");
@@ -32,6 +42,11 @@ public class ReconnectPolicyTest {
         assert p.state() == ReconnectPolicy.State.ONLINE;
         assert p.accept("DEAD", 0) == 1800;
         assert p.mode().equals("recover");
+        // On a validation edge, reset checks the route again instead of
+        // carrying a previous DEAD decision across the network change.
+        p.reset(true);
+        assert p.mode().equals("check");
+        assert p.fallbackArgument().equals("observe");
         assert p.accept("UNSAFE", .5) == 60000;
         assert p.mode().equals("check");
         p.reset(true);
