@@ -5,11 +5,9 @@ export PATH=/data/adb/ksu/bin:/system/bin:/system/xbin
 B=/data/adb/alsayed-proxy
 BB=$B/bin/busybox
 [ "$(id -u)" = 0 ] || { echo 'Root required'; exit 1; }
-# ALSAYED Proxy Manager v4.2.3 FINAL ARM64 v7 (Google DNS)
+# ALSAYED Proxy Manager v4.2.3 v7 compatibility candidate (Google DNS)
 # Reuse an existing project directory instead of refusing installation.
 # Keep existing user data; replace only installer-managed files below.
-mkdir -p -m 700 "$B"
-chmod 700 "$B"
 BACKUP=
 BACKUP_READY=0
 INSTALL_COMMITTED=0
@@ -30,23 +28,39 @@ finish_install(){
 }
 trap finish_install EXIT
 if [ -d "$B/tether-run" ] || [ -f "$B/active" ] || [ -f "$B/transition" ]; then echo "Stop the current connection before updating"; exit 1; fi
-mkdir -p -m 700 "$B/bin"
-# Private curl bootstrap; never overwrite KernelSU tools.
-KBB=
-for c in "$BB" /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox /data/adb/apatch/bin/busybox /system/bin/busybox /system/xbin/busybox; do
- [ -x "$c" ] && "$c" --list >/dev/null 2>&1 || continue
- KBB=$c; break
-done
+# Select only a native ABI advertised by Android and compatible with the kernel.
+# Kept identical in the installer and the generated engine tool.
+select_platform(){
+ platform_sdk=$1; platform_primary=$2; platform_abis=$3; platform_kernel=$4
+ ABI=; ARCH=; LINUX_ARCH=
+ case "$platform_sdk" in ''|*[!0-9]*) echo 'Cannot determine Android SDK' >&2; return 1;; esac
+ [ "$platform_sdk" -ge 26 ] || { echo 'Android 8 or newer is required' >&2; return 1; }
+ [ -n "$platform_abis" ] || platform_abis=$platform_primary
+ case "$platform_kernel" in
+  aarch64|arm64)
+   case ",$platform_abis," in *,arm64-v8a,*) ABI=arm64-v8a;; *,armeabi-v7a,*) ABI=armeabi-v7a;; esac;;
+  armv7*|armv8l)
+   case ",$platform_abis," in *,armeabi-v7a,*) ABI=armeabi-v7a;; esac;;
+  x86_64|amd64)
+   case ",$platform_abis," in *,x86_64,*) ABI=x86_64;; *,x86,*) ABI=x86;; esac;;
+  i386|i486|i586|i686|x86)
+   case ",$platform_abis," in *,x86,*) ABI=x86;; esac;;
+ esac
+ case "$ABI" in
+  arm64-v8a) ARCH=arm64; LINUX_ARCH=arm64;;
+  armeabi-v7a) ARCH=arm; LINUX_ARCH=armv7;;
+  x86_64) ARCH=amd64; LINUX_ARCH=amd64;;
+  x86) ARCH=386; LINUX_ARCH=386;;
+  *) echo 'No supported native Android ABI matches the kernel' >&2; return 1;;
+ esac
+}
 SDK=$(getprop ro.build.version.sdk)
-ABI=$(getprop ro.product.cpu.abi)
+PRIMARY_ABI=$(getprop ro.product.cpu.abi)
 ABIS=$(getprop ro.product.cpu.abilist)
-printf 'Android SDK: %s; ABI: %s; ABIs: %s\n' "$SDK" "$ABI" "$ABIS"
-case "$SDK" in ''|*[!0-9]*) echo 'Cannot determine Android SDK'; exit 1;; esac
-[ "$SDK" -ge 35 ] || { echo 'Android 15 or newer is required'; exit 1; }
-[ "$ABI" = arm64-v8a ] || { echo 'This installer supports ARM64 Android only'; exit 1; }
-case ",$ABIS," in *,arm64-v8a,*) ;; *) echo 'ARM64 ABI is not available'; exit 1;; esac
-[ "$(uname -m)" = aarch64 ] || { echo 'ARM64 kernel/userspace required'; exit 1; }
-iptables -t mangle -S >/dev/null && ip6tables -t filter -S >/dev/null || { echo 'Required netfilter tables unavailable'; exit 1; }
+KERNEL=$(uname -m)
+select_platform "$SDK" "$PRIMARY_ABI" "$ABIS" "$KERNEL" || exit 1
+printf 'Android SDK: %s; native ABI: %s; kernel: %s\n' "$SDK" "$ABI" "$KERNEL"
+iptables -t mangle -S >/dev/null && iptables -t filter -S >/dev/null && ip6tables -t filter -S >/dev/null || { echo 'Required netfilter tables unavailable'; exit 1; }
 iptables -t mangle -j TPROXY --help >/dev/null 2>&1 || { echo 'TPROXY userspace support unavailable'; exit 1; }
 if [ -f "$B/tool.sh" ]; then
  BACKUP=$(mktemp -d /data/adb/alsayed-backup.XXXXXX)
@@ -55,6 +69,14 @@ if [ -f "$B/tool.sh" ]; then
  BACKUP_READY=1
  echo "Backup: $BACKUP"
 fi
+mkdir -p -m 700 "$B/bin"
+chmod 700 "$B" "$B/bin"
+# Private curl bootstrap; never overwrite root manager tools.
+KBB=
+for c in "$BB" /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox /data/adb/apatch/bin/busybox /system/bin/busybox /system/xbin/busybox; do
+ [ -x "$c" ] && "$c" --list >/dev/null 2>&1 || continue
+ KBB=$c; break
+done
 curl_usable(){
  [ -x "$1" ] || return 1
  # Pin the tested release; older curl builds (including 8.8.0-DEV) are not reused.
@@ -76,15 +98,19 @@ if ! curl_usable "$B/bin/curl.real"; then
   cp "$candidate" "$B/bin/curl.real.new"
  else
   [ -n "$KBB" ] || { echo 'No bootstrap BusyBox or usable curl; install a trusted BusyBox or provide curl'; exit 1; }
-  arch=aarch64
-  archive_digest=1ff775b469c890c308c60aa00ce4f1cd418540087ec505ddf3b918515b9c1fe0
-  binary_digest=da4d3e5d72771f45c864a72fb90c4bbd283339acd5a113a08066de74821c7da4
+  case "$ABI" in
+   arm64-v8a) arch=aarch64; expected_size=4364088; archive_digest=1ff775b469c890c308c60aa00ce4f1cd418540087ec505ddf3b918515b9c1fe0; binary_digest=da4d3e5d72771f45c864a72fb90c4bbd283339acd5a113a08066de74821c7da4;;
+   armeabi-v7a) arch=armv7; expected_size=3397444; archive_digest=2b52e0ebd995ae2d16f7a6536163b5cec3fe3e9f436bd4a44922a15b8b9e6bb5; binary_digest=0cbf6b126df4dfe153765ce9b8aed0a1d4021bf998f03bafc8633a06d765fc65;;
+   x86_64) arch=x86_64; expected_size=4263948; archive_digest=baedef270fcafd7aa5cbf45a53848ac50d8ad26478a205bc1eb5c0c79155b7a6; binary_digest=1163713151c5c50a9c0bca1dfc3d9a1789d84fd99177ef81c94fbc6a1b1a885c;;
+   x86) arch=i686; expected_size=4278864; archive_digest=a10aef2fa5d32737bc4629fb8cb3b2230ae392dc2a3814335466d978d2dbc292; binary_digest=5e15776588568174de456c5b7a956031661f0884c2614f7d206d6cbc7df74ee5;;
+   *) echo 'No verified curl asset for ABI'; exit 1;;
+  esac
   (
    set -e
    d=$("$KBB" mktemp -d "$B/curl-download.XXXXXX")
    trap 'rm -rf "$d"' EXIT
    url="https://github.com/stunnel/static-curl/releases/download/8.24.0/curl-linux-$arch-musl-8.24.0.tar.xz"
-   echo "Downloading pinned curl 8.24.0 for ARM64 (resumable)..."
+   echo "Downloading pinned curl 8.24.0 for $ABI (resumable)..."
    downloaded=0
    attempt=1
    while [ "$attempt" -le 6 ]; do
@@ -94,12 +120,12 @@ if ! curl_usable "$B/bin/curl.real"; then
     fi
     if [ -s "$d/curl.tar.xz" ]; then
      archive_size=$("$KBB" wc -c < "$d/curl.tar.xz" | tr -d ' ')
-     if [ "$archive_size" = 4364088 ]; then
+     if [ "$archive_size" = "$expected_size" ]; then
       actual_archive=$("$KBB" sha256sum "$d/curl.tar.xz" | awk '{print $1}')
       if [ "$actual_archive" = "$archive_digest" ]; then downloaded=1; break; fi
       echo 'Complete archive checksum mismatch; restarting this download.'
       rm -f "$d/curl.tar.xz"
-     elif [ "$archive_size" -gt 4364088 ]; then
+     elif [ "$archive_size" -gt "$expected_size" ]; then
       echo 'Unexpected archive size; restarting this download.'
       rm -f "$d/curl.tar.xz"
      fi
@@ -192,17 +218,33 @@ compatible(){
 if [ -n "$KBB" ] && compatible "$KBB"; then
  cp "$KBB" "$BB.new"
 else
- echo 'Downloading private BusyBox from official Magisk release...'
- for c in curl grep awk sha256sum unzip; do command -v "$c" >/dev/null || { echo "Missing bootstrap tool: $c"; exit 1; }; done
- ABI=arm64-v8a
- curl -fsSL --connect-timeout 15 --max-time 60 https://api.github.com/repos/topjohnwu/Magisk/releases/tags/v29.0 > "$B/release.json"
- digest=$(grep -oE '"(name|digest)"[[:space:]]*:[[:space:]]*"[^"]*"' "$B/release.json" | awk '/"name":/{ok=($0 ~ /"Magisk-v29[.]0[.]apk"/)} /"digest":/ && ok {sub(/^.*sha256:/," ");sub(/"$/," ");print $1;exit}')
- case "$digest" in ''|*[!0-9a-f]*) echo 'Official APK SHA256 unavailable'; exit 1;; esac
- [ "${#digest}" = 64 ] || exit 1
- curl -fsSL --connect-timeout 15 --max-time 180 https://github.com/topjohnwu/Magisk/releases/download/v29.0/Magisk-v29.0.apk -o "$B/dependency.apk"
- [ "$(sha256sum "$B/dependency.apk" | awk '{print $1}')" = "$digest" ] || { echo 'Dependency checksum mismatch'; exit 1; }
- unzip -p "$B/dependency.apk" "lib/$ABI/libbusybox.so" > "$BB.new"
- rm -f "$B/dependency.apk" "$B/release.json"
+ echo 'Downloading private BusyBox from pinned official Magisk v31.1 release...'
+ for c in curl awk sha256sum; do command -v "$c" >/dev/null || { echo "Missing bootstrap tool: $c"; exit 1; }; done
+ if ! command -v unzip >/dev/null && { [ -z "$KBB" ] || ! "$KBB" --list | grep -qx unzip; }; then
+  echo 'Missing bootstrap tool: unzip'; exit 1
+ fi
+ case "$ABI" in
+  arm64-v8a) bb_digest=4d60ab3f5a59ebb2ca863f2f514e6924401b581e9b64f602665c008177626651;;
+  armeabi-v7a) bb_digest=7edf6024ed2305dc7bc5d91bad6a8f0ebffbecdd41b8a861d0ced297a5ea1b6d;;
+  x86_64) bb_digest=060844b0769f7a50262854af027c4d6076a212d160a51309b53057cfb7122900;;
+  x86) bb_digest=52def0088cd6e55a6fec699e92c5952b4539f7fb68d7be847d8a82003ed21b7b;;
+  *) echo 'No verified BusyBox asset for ABI'; exit 1;;
+ esac
+ (
+  set -e
+  d=$(mktemp -d "$B/busybox-download.XXXXXX")
+  trap 'rm -rf "$d"' EXIT
+  curl -fsSL --connect-timeout 15 --max-time 180 https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk -o "$d/dependency.apk"
+  [ "$(wc -c < "$d/dependency.apk" | tr -d ' ')" = 10679283 ] || { echo 'Dependency size mismatch'; exit 1; }
+  [ "$(sha256sum "$d/dependency.apk" | awk '{print $1}')" = 89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7 ] || { echo 'Dependency checksum mismatch'; exit 1; }
+  if command -v unzip >/dev/null; then
+   unzip -p "$d/dependency.apk" "lib/$ABI/libbusybox.so" > "$d/busybox"
+  else
+   "$KBB" unzip -p "$d/dependency.apk" "lib/$ABI/libbusybox.so" > "$d/busybox"
+  fi
+  [ "$(sha256sum "$d/busybox" | awk '{print $1}')" = "$bb_digest" ] || { echo 'BusyBox binary checksum mismatch'; exit 1; }
+  cp "$d/busybox" "$BB.new"
+ )
 fi
 chmod 700 "$BB.new"
 compatible "$BB.new" || exit 1
@@ -385,6 +427,33 @@ lock(){
  exec "$BASE/bin/busybox" flock -n "$BASE/operation.lock" /system/bin/env ASPT_LOCKED=1 /system/bin/sh "$BASE/tool.sh" "$@"
 }
 
+# Select only a native ABI advertised by Android and compatible with the kernel.
+# Kept identical in the installer and the generated engine tool.
+select_platform(){
+ platform_sdk=$1; platform_primary=$2; platform_abis=$3; platform_kernel=$4
+ ABI=; ARCH=; LINUX_ARCH=
+ case "$platform_sdk" in ''|*[!0-9]*) echo 'Cannot determine Android SDK' >&2; return 1;; esac
+ [ "$platform_sdk" -ge 26 ] || { echo 'Android 8 or newer is required' >&2; return 1; }
+ [ -n "$platform_abis" ] || platform_abis=$platform_primary
+ case "$platform_kernel" in
+  aarch64|arm64)
+   case ",$platform_abis," in *,arm64-v8a,*) ABI=arm64-v8a;; *,armeabi-v7a,*) ABI=armeabi-v7a;; esac;;
+  armv7*|armv8l)
+   case ",$platform_abis," in *,armeabi-v7a,*) ABI=armeabi-v7a;; esac;;
+  x86_64|amd64)
+   case ",$platform_abis," in *,x86_64,*) ABI=x86_64;; *,x86,*) ABI=x86;; esac;;
+  i386|i486|i586|i686|x86)
+   case ",$platform_abis," in *,x86,*) ABI=x86;; esac;;
+ esac
+ case "$ABI" in
+  arm64-v8a) ARCH=arm64; LINUX_ARCH=arm64;;
+  armeabi-v7a) ARCH=arm; LINUX_ARCH=armv7;;
+  x86_64) ARCH=amd64; LINUX_ARCH=amd64;;
+  x86) ARCH=386; LINUX_ARCH=386;;
+  *) echo 'No supported native Android ABI matches the kernel' >&2; return 1;;
+ esac
+}
+
 requirements(){
  for c in ip iptables ip6tables curl awk grep sed tar sha256sum nohup timeout readlink; do
  command -v "$c" >/dev/null 2>&1 || {
@@ -393,9 +462,7 @@ requirements(){
  }
  done
  iptables -t mangle -S >/dev/null && ip6tables -t filter -S >/dev/null || return 1
- [ "$(getprop ro.product.cpu.abi)" = arm64-v8a ] || { err 'ARM64 Android required'; return 1; }
- [ "$(uname -m)" = aarch64 ] || { err 'ARM64 kernel/userspace required'; return 1; }
- ARCH=arm64
+ select_platform "$(getprop ro.build.version.sdk)" "$(getprop ro.product.cpu.abi)" "$(getprop ro.product.cpu.abilist)" "$(uname -m)"
 }
 
 download_checked(){
@@ -432,7 +499,9 @@ install_engine(){
  fi
 
  for os in android linux; do
- asset=$(grep -oE '"(name|digest|browser_download_url)"[[:space:]]*:[[:space:]]*"[^"]*"' "$d/release" | awk -v suffix="-$os-$ARCH.tar.gz" '
+ asset_arch=$ARCH
+ [ "$os" != linux ] || asset_arch=$LINUX_ARCH
+ asset=$(grep -oE '"(name|digest|browser_download_url)"[[:space:]]*:[[:space:]]*"[^"]*"' "$d/release" | awk -v suffix="-$os-$asset_arch.tar.gz" '
  /"name":/ {
  n=$0
  sub(/^.*"name": *"/,"",n)

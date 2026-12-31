@@ -1,4 +1,4 @@
-# ALSAYED Proxy Manager — Android ARM64
+# ALSAYED Proxy Manager — Android
 
 Native Android controller for the ALSAYED root TPROXY / sing-box core.
 
@@ -8,10 +8,10 @@ Native Android controller for the ALSAYED root TPROXY / sing-box core.
 - First-time **Install / update core from APK** includes the original ALSAYED 4.2.3 Final ARM64 v4 installer as an app asset; SHA256 verification is required, including in CI.
 - Backup option: import the verified installer from Android's file picker.
 - Read-only app-routing/profile information, hotspot mode and logs.
-- No VPNService.
+- Independent phone VPNService mode where supported; root TPROXY remains available.
 
 ## Requirements
-Android 15 or newer; ARM64-v8a; KernelSU, Magisk or APatch Root with TPROXY/netfilter support. Initial install still needs internet and GitHub download access for curl and sing-box, and potentially an existing compatible BusyBox. You must provide your own SOCKS5 profile.
+Compatibility candidate: Android 8 (API 26) or later. The root installer selects a native ABI (arm64-v8a, armeabi-v7a, x86_64 or x86) advertised by Android and compatible with the kernel, and requires root plus working TPROXY/netfilter support. This is eligibility, not physical-device certification. Initial install still needs GitHub access and a usable bootstrap BusyBox or curl. Phone VPNService does not require root; hotspot features depend on Android and OEM capabilities. You must provide your own SOCKS5 profile.
 
 ## First-time setup without aShell
 1. Install APK on a rooted compatible device.
