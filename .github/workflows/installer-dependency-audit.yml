@@ -1,0 +1,15 @@
+name: Installer dependency audit
+on:
+  push:
+    branches: ["audit/installer-compat"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify pinned upstream binaries for four ABIs
+        run: bash scripts/audit-installer-deps.sh
